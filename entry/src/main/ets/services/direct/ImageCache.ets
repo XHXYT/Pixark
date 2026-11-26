@@ -1,5 +1,6 @@
 import { image } from '@kit.ImageKit';
 import { fileIo } from '@kit.CoreFileKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { createLogger } from '../../common/utils/Logger';
 import { _PixState } from '../../entryability/AppState';
 import { pixiv } from '../PixivService';
@@ -77,7 +78,7 @@ class ImageCacheService {
 
   private async doLoad(url: string, targetWidthPx: number, key: string): Promise<CachedImage> {
     // 1. 磁盘命中：直接解码；解码失败（缓存损坏）则删除文件走网络
-    const disk = this.readDisk(url);
+    const disk = await this.readDisk(url);
     if (disk !== null) {
       try {
         const fromDisk = await this.decode(disk, targetWidthPx);
@@ -90,7 +91,7 @@ class ImageCacheService {
     }
     // 2. 网络拉取 + 写磁盘
     const bytes = await pixiv.fetchBytes(url);
-    this.writeDisk(url, bytes);
+    await this.writeDisk(url, bytes);
     // 3. 解码 + 内存缓存
     const result = await this.decode(bytes, targetWidthPx);
     this.putMemory(key, result);
@@ -142,31 +143,35 @@ class ImageCacheService {
     return `${this.getCacheDir()}/${hashUrl(url)}.img`;
   }
 
-  private ensureDir(): void {
+  private async ensureDir(): Promise<void> {
     const dir = this.getCacheDir();
-    if (!fileIo.accessSync(dir)) {
-      fileIo.mkdirSync(dir, true);
+    try {
+      if (!await fileIo.access(dir)) {
+        await fileIo.mkdir(dir, true);
+      }
+    } catch (e) {
+      // 目录已存在等并发冲突忽略
     }
   }
 
-  private readDisk(url: string): ArrayBuffer | null {
+  private async readDisk(url: string): Promise<ArrayBuffer | null> {
     const path = this.diskPath(url);
     try {
-      if (!fileIo.accessSync(path)) {
+      if (!await fileIo.access(path)) {
         return null;
       }
-      const file = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY);
+      const file = await fileIo.open(path, fileIo.OpenMode.READ_ONLY);
       try {
-        const stat = fileIo.statSync(file.fd);
+        const stat = await fileIo.stat(file.fd);
         const buf = new ArrayBuffer(stat.size);
-        fileIo.readSync(file.fd, buf);
-        // LRU touch：刷新 mtime 为当前时间，淘汰时按最久未用排序
+        await fileIo.read(file.fd, buf);
+        // LRU touch：刷新 mtime 为当前时间，淘汰时按最久未用排序（SDK 仅有同步 void 形式，单次轻量调用）
         try {
           fileIo.utimes(path, Math.floor(Date.now() / 1000));
         } catch (e) { /* touch 失败不影响命中 */ }
         return buf;
       } finally {
-        fileIo.closeSync(file);
+        await fileIo.close(file);
       }
     } catch (e) {
       logger.warn(`read disk cache failed: ${e}`);
@@ -174,18 +179,34 @@ class ImageCacheService {
     }
   }
 
-  private writeDisk(url: string, buf: ArrayBuffer): void {
+  private async writeDisk(url: string, buf: ArrayBuffer): Promise<void> {
+    // 同一 URL 并发写（不同解码宽度）按 path 串行化，防止异步交错写坏文件
+    const running = this.diskWrites.get(url);
+    if (running !== undefined) {
+      await running;
+      return;
+    }
+    const task = this.doWriteDisk(url, buf);
+    this.diskWrites.set(url, task);
     try {
-      this.ensureDir();
+      await task;
+    } finally {
+      this.diskWrites.delete(url);
+    }
+  }
+
+  private async doWriteDisk(url: string, buf: ArrayBuffer): Promise<void> {
+    try {
+      await this.ensureDir();
       const path = this.diskPath(url);
-      if (fileIo.accessSync(path)) {
+      if (await fileIo.access(path)) {
         return;
       }
-      const file = fileIo.openSync(path, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+      const file = await fileIo.open(path, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
       try {
-        fileIo.writeSync(file.fd, buf);
+        await fileIo.write(file.fd, buf);
       } finally {
-        fileIo.closeSync(file);
+        await fileIo.close(file);
       }
       // 写盘后防抖触发限额淘汰
       this.bytesWrittenSinceCheck += buf.byteLength;
@@ -197,14 +218,9 @@ class ImageCacheService {
   }
 
   private removeDisk(url: string): void {
-    try {
-      const path = this.diskPath(url);
-      if (fileIo.accessSync(path)) {
-        fileIo.unlinkSync(path);
-      }
-    } catch (e) {
-      logger.warn(`remove disk cache failed: ${e}`);
-    }
+    fileIo.unlink(this.diskPath(url)).catch((e: BusinessError) => {
+      logger.warn(`remove disk cache failed: ${e.message}`);
+    });
   }
 
   // ---------- 图片缓存总限额（imgcache + ImageKnife 合计，LRU 淘汰） ----------
@@ -213,6 +229,8 @@ class ImageCacheService {
   private lastEvictCheckMs: number = 0;
   /** 距上次检查累计写入字节数 */
   private bytesWrittenSinceCheck: number = 0;
+  /** 进行中的磁盘写入（同 URL 串行化） */
+  private readonly diskWrites: Map<string, Promise<void>> = new Map();
 
   /**
    * 图片缓存总上限（字节），0 表示不限制
@@ -241,17 +259,18 @@ class ImageCacheService {
   /**
    * 立即执行一次限额淘汰（设置变更 / 应用启动时调用）
    */
-  enforceLimitNow(): void {
+  async enforceLimitNow(): Promise<void> {
     this.lastEvictCheckMs = Date.now();
     this.bytesWrittenSinceCheck = 0;
-    this.evictOverLimit('');
+    await this.evictOverLimit('');
   }
 
   /**
    * 扫描 imgcache + ImageKnife 两个目录，总量超出上限时按 mtime（最久未用）优先淘汰到上限的 90%
+   * 全程 fileIo 异步 API，不阻塞 UI 线程
    * @param skipPath 跳过不删的文件（刚写入的文件），空串表示不跳过
    */
-  private evictOverLimit(skipPath: string): void {
+  private async evictOverLimit(skipPath: string): Promise<void> {
     const limit = this.limitBytes();
     if (limit <= 0) {
       return;
@@ -260,18 +279,18 @@ class ImageCacheService {
       const filesDir = _PixState.Context.filesDir;
       const entries: CacheFileEntry[] = [];
 
-      const scanDir = (dir: string) => {
+      const scanDir = async (dir: string): Promise<void> => {
         try {
-          if (!fileIo.accessSync(dir)) {
+          if (!await fileIo.access(dir)) {
             return;
           }
-          const names = fileIo.listFileSync(dir);
+          const names = await fileIo.listFile(dir);
           for (const name of names) {
             const path = `${dir}/${name}`;
             try {
-              const stat = fileIo.statSync(path);
+              const stat = await fileIo.stat(path);
               if (stat.isDirectory()) {
-                scanDir(path);
+                await scanDir(path);
               } else {
                 entries.push({ path: path, size: stat.size, mtime: stat.mtime });
               }
@@ -279,8 +298,8 @@ class ImageCacheService {
           }
         } catch (e) { /* 目录不可读跳过 */ }
       };
-      scanDir(`${filesDir}/imgcache`);
-      scanDir(`${filesDir}/ImageKnife`);
+      await scanDir(`${filesDir}/imgcache`);
+      await scanDir(`${filesDir}/ImageKnife`);
 
       let total = 0;
       for (const entry of entries) {
@@ -300,7 +319,7 @@ class ImageCacheService {
           continue;
         }
         try {
-          fileIo.unlinkSync(entry.path);
+          await fileIo.unlink(entry.path);
           total -= entry.size;
         } catch (e) { /* 删除失败继续下一个 */ }
       }

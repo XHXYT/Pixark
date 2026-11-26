@@ -244,45 +244,63 @@ export class IllustDetailViewModel implements IIllustSwiperProvider {
   // 收藏/取消收藏
   async bookmarkOrCancel(isBookmark?: boolean) {
     if (!this.detailData) return;
-    const illust_id = this.detailData.id;
-
     // 确定目标状态：传了参数就以参数为准，没传就取反当前状态
     const targetBookmark = isBookmark ?? !this.detailData.is_bookmarked;
     // 防抖优化：如果目标状态和当前状态一致，说明无需操作，直接返回
     if (targetBookmark === this.detailData.is_bookmarked) return;
-      try {
-      if (targetBookmark) {
-        // === 执行收藏 ===
-        await pixiv.addBookmark(illust_id, appSettings.private_collecting ? 'private' : 'public');
-        this.detailData.is_bookmarked = true;
-        // 本地状态赋值
-        this.isBookmarked = true
-        toastUtil.showToast({ message: $r('app.string.bookmarked', this.detailData.title) })
-        // 收藏后关注画师
-        if (appSettings.follow_after_collecting && !this.detailData.user.is_followed) {
-          try {
-            await pixiv.followUser(this.detailData.user.id, appSettings.private_collecting ? 'private' : 'public');
-            this.detailData.user.is_followed = true;
-            this.isFollow = true;
-          } catch (followErr) {
-            logger.error(`自动关注失败: ${JSON.stringify(followErr)}`);
-          }
+    if (targetBookmark) {
+      // 快捷收藏：跟随「默认私密收藏」设置
+      await this.bookmarkWithDetail(appSettings.private_collecting ? 'private' : 'public', []);
+    } else {
+      await this.unbookmark();
+    }
+  }
+
+  /** 带公开/私密与收藏标签的收藏（收藏弹层确认后调用） */
+  async bookmarkWithDetail(restrict: 'public' | 'private', tags: string[]) {
+    if (!this.detailData || this.detailData.is_bookmarked) return;
+    const illust_id = this.detailData.id;
+    try {
+      // === 执行收藏 ===
+      await pixiv.addBookmark(illust_id, restrict, tags);
+      this.detailData.is_bookmarked = true;
+      // 本地状态赋值
+      this.isBookmarked = true
+      toastUtil.showToast({ message: $r('app.string.bookmarked', this.detailData.title) })
+      // 收藏后关注画师（跟随收藏的公/私属性）
+      if (appSettings.follow_after_collecting && !this.detailData.user.is_followed) {
+        try {
+          await pixiv.followUser(this.detailData.user.id, restrict);
+          this.detailData.user.is_followed = true;
+          this.isFollow = true;
+        } catch (followErr) {
+          logger.error(`自动关注失败: ${JSON.stringify(followErr)}`);
         }
-        // 收藏后自动下载
-        if (appSettings.download_after_collecting) {
-          this.downloadAllImages(); // 调用批量下载方法
-        }
-      } else {
-        // === 执行取消收藏 ===
-        await pixiv.deleteBookmark(illust_id);
-        this.detailData.is_bookmarked = false;
-        // 本地状态赋值
-        this.isBookmarked = false
-        toastUtil.showToast({ message: $r('app.string.not_bookmarked', this.detailData.title) })
+      }
+      // 收藏后自动下载
+      if (appSettings.download_after_collecting) {
+        this.downloadAllImages(); // 调用批量下载方法
       }
     } catch (e) {
       logger.error(`!!! 收藏操作失败: ${JSON.stringify(e)}`);
       toastUtil.showToast({ message: "收藏失败" });
+    }
+  }
+
+  /** 取消收藏 */
+  async unbookmark() {
+    if (!this.detailData || !this.detailData.is_bookmarked) return;
+    const illust_id = this.detailData.id;
+    try {
+      // === 执行取消收藏 ===
+      await pixiv.deleteBookmark(illust_id);
+      this.detailData.is_bookmarked = false;
+      // 本地状态赋值
+      this.isBookmarked = false
+      toastUtil.showToast({ message: $r('app.string.not_bookmarked', this.detailData.title) })
+    } catch (e) {
+      logger.error(`!!! 取消收藏失败: ${JSON.stringify(e)}`);
+      toastUtil.showToast({ message: "操作失败" });
     }
   }
 

@@ -1308,6 +1308,66 @@
     {
       "name": "ugoira_gif_failed",
       "value": "动图合成失败"
+    },
+    {
+      "name": "add",
+      "value": "添加"
+    },
+    {
+      "name": "confirm",
+      "value": "确认"
+    },
+    {
+      "name": "bookmark_tag_hint",
+      "value": "选择收藏标签（可选）"
+    },
+    {
+      "name": "bookmark_tag_input_placeholder",
+      "value": "输入自定义标签"
+    },
+    {
+      "name": "resume_reading_toast",
+      "value": "已恢复到上次阅读位置"
+    },
+    {
+      "name": "read_progress_percent",
+      "value": "已读 %d%%"
+    },
+    {
+      "name": "novel_series",
+      "value": "系列目录"
+    },
+    {
+      "name": "chapter_count",
+      "value": "共 %d 章"
+    },
+    {
+      "name": "total_char_count",
+      "value": "全 %d 字"
+    },
+    {
+      "name": "watch_series",
+      "value": "追更"
+    },
+    {
+      "name": "unwatch_series",
+      "value": "取消追更"
+    },
+    {
+      "name": "series_completed",
+      "value": "已完结"
+    },
+    {
+      "name": "series_ongoing",
+      "value": "连载中"
+    },
+    {
+      "name": "current_chapter",
+      "value": "当前"
+    },
+    {
+      "name": "read_progress_done",
+      "value": "已读"
     }
   ]
 }

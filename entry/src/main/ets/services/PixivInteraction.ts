@@ -82,10 +82,15 @@ export class PixivInteraction {
    */
   async addNovelBookmark(
     novel_id: number,
-    restrict: 'public' | 'private' = 'public'
+    restrict: 'public' | 'private' = 'public',
+    tags: string[] = []
   ): Promise<void> {
     logger.info(`Adding novel bookmark: ${novel_id}`);
-    await this.postForm('/v2/novel/bookmark/add', { novel_id, restrict });
+    const params: Record<string, any> = { novel_id, restrict };
+    if (tags.length > 0) {
+      params['tags[]'] = tags.join(' ');
+    }
+    await this.postForm('/v2/novel/bookmark/add', params);
   }
 
   /**

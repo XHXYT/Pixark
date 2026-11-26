@@ -91,6 +91,39 @@ export class HistoryViewModel implements IIllustSwiperProvider {
     }
   }
 
+  /** 查询小说阅读进度（0-100，无记录返回 0） */
+  async getNovelProgress(novelId: number): Promise<number> {
+    try {
+      return await this.getNovelDB().queryProgress(novelId);
+    } catch (e) {
+      logger.error('getNovelProgress Error', e);
+      return 0;
+    }
+  }
+
+  /** 保存小说阅读进度（0-100） */
+  async saveNovelProgress(novelId: number, progress: number) {
+    try {
+      await this.getNovelDB().updateProgress(novelId, progress);
+    } catch (e) {
+      logger.error('saveNovelProgress Error', e);
+    }
+  }
+
+  /** 查询所有已浏览过的小说 ID 集合（用于系列目录标记已读章节） */
+  async getReadNovelIds(): Promise<Set<number>> {
+    const ids: Set<number> = new Set();
+    try {
+      const list = await this.getNovelDB().queryAll();
+      list.forEach((info: NovelHistoryInfo) => {
+        ids.add(info.novelId);
+      });
+    } catch (e) {
+      logger.error('getReadNovelIds Error', e);
+    }
+    return ids;
+  }
+
 
   /** 搜索历史记录 */
   setKeyword(kw: string) {

@@ -9,10 +9,11 @@ import { CommentPanel } from './CommentPanel';
 import { ColorUtils } from '../common/utils/ColorUtils';
 import { createLogger } from '../common/utils/Logger';
 import { getThemeConfig, ReadingTheme } from '../common/entity/NovelModel';
-import { NovelDetailParams } from '../common/entity/DetailEntity';
+import { NovelDetailParams, SeriesPageParams } from '../common/entity/DetailEntity';
 import { toastUtil } from '../common/utils/ToastUtils';
 import { installWebSchemeHandler } from '../services/direct/WebDirect';
-import { UISettings } from '../common/entity/SettingsModel';
+import { UISettings, appSettings } from '../common/entity/SettingsModel';
+import { BookmarkSheet, BookmarkResult } from '../components/BookmarkSheet';
 
 const logger = createLogger('NovelDetailPage');
 
@@ -30,66 +31,91 @@ struct NovelDetail {
   @Local showReadingSettings: boolean = false;
   @Local showCommentPanel: boolean = false;
   @Local showReadingBars: boolean = true;
+  @Local showBookmarkSheet: boolean = false;
 
   private webController: webview.WebviewController = new webview.WebviewController();
   private pageStack: NavPathStack = new NavPathStack();
   private htmlLoaded: boolean = false;
   private novelId: number = 0;
 
+  // 原生阅读器滚动进度追踪
+  private scroller: Scroller = new Scroller();
+  private viewportHeight: number = 0;
+  private contentHeight: number = 0;
+  private lastSavedPercent: number = -1;
+
   build() {
-    Stack() {
-      NaviContainer({
-        title: this.isReadingMode ? undefined : $r('app.string.novel_detail'),
-        onReady: (ctx: NavDestinationContext) => {
-          this.pageStack = ctx.pathStack;
-          let params: NovelDetailParams | null = null;
-          if (ctx?.pathInfo?.param) {
-            params = ctx.pathInfo.param as NovelDetailParams;
-          }
-          if (params && params.id) {
-            this.novelId = params.id;
-            try {
-              this.vm = new NovelDetailViewModel(this.novelId);
-              this.vm.fetchDetail();
-              this.vm.fetchNovelContent();
-            } catch (e) {
-              logger.error('[onReady] Init Error:', e);
-            }
-          }
-        },
-        onBackPressed: () => {
-          if (this.isReadingMode) {
-            this.isReadingMode = false;
-            this.htmlLoaded = false;
-            return true;
-          }
-          return false;
-        },
-        content: () => {
-          this.Content()
+    NaviContainer({
+      title: this.isReadingMode ? undefined : $r('app.string.novel_detail'),
+      onReady: (ctx: NavDestinationContext) => {
+        this.pageStack = ctx.pathStack;
+        let params: NovelDetailParams | null = null;
+        if (ctx?.pathInfo?.param) {
+          params = ctx.pathInfo.param as NovelDetailParams;
         }
+        if (params && params.id) {
+          this.novelId = params.id;
+          try {
+            this.vm = new NovelDetailViewModel(this.novelId);
+            this.vm.fetchDetail();
+            this.vm.fetchNovelContent();
+          } catch (e) {
+            logger.error('[onReady] Init Error:', e);
+          }
+        }
+      },
+      onBackPressed: () => {
+        if (this.isReadingMode) {
+          this.saveCurrentProgress();
+          this.isReadingMode = false;
+          this.htmlLoaded = false;
+          return true;
+        }
+        return false;
+      },
+      content: () => {
+        this.Content()
+      }
+    })
+      .bindSheet(this.showReadingSettings!!, this.ReadingSettingsPanel(), {
+        height: '50%',
+        dragBar: true,
       })
-        .bindSheet(this.showReadingSettings!!, this.ReadingSettingsPanel(), {
-          height: '50%',
-          dragBar: true,
-        })
+  }
+
+  // 收藏弹层
+  @Builder
+  BookmarkSheetBuilder() {
+    BookmarkSheet({
+      workTitle: this.vm?.novelInfo?.title ?? '',
+      tagCandidates: this.vm?.tagCandidates ?? [],
+      defaultPrivate: appSettings.private_collecting,
+      onConfirm: (result: BookmarkResult) => {
+        this.showBookmarkSheet = false;
+        this.vm?.bookmark(result.restrict, result.tags);
+      },
+      onCancel: () => {
+        this.showBookmarkSheet = false;
+      }
+    })
+  }
+
+  @Builder
+  Content() {
+    Stack() {
+      if (!this.vm || this.vm!.isLoading) {
+        this.LoadingView()
+      } else if (this.isReadingMode) {
+        this.ReadingMode()
+      } else {
+        this.DetailMode()
+      }
     }
     .width('100%').height('100%')
     .bindSheet(this.showCommentPanel!!, this.CommentPanelBuilder(), {
       height: '70%',
       dragBar: true
     })
-  }
-
-  @Builder
-  Content() {
-    if (!this.vm || this.vm!.isLoading) {
-      this.LoadingView()
-    } else if (this.isReadingMode) {
-      this.ReadingMode()
-    } else {
-      this.DetailMode()
-    }
   }
 
   @Builder
@@ -119,7 +145,7 @@ struct NovelDetail {
             this.StatsRow()
             this.TagsSection()
             this.CaptionSection()
-            if (this.vm!.novelInfo?.series) {
+            if (this.vm!.novelInfo?.series?.id) {
               this.SeriesSection()
             }
             this.CommentEntry()
@@ -137,6 +163,13 @@ struct NovelDetail {
       this.BottomActionBar()
     }
     .width('100%').height('100%')
+    .bindSheet(this.showBookmarkSheet!!, this.BookmarkSheetBuilder(), {
+      height: '60%',
+      dragBar: true,
+      onDisappear: () => {
+        this.showBookmarkSheet = false;
+      }
+    })
   }
   @Builder
   HeroCoverSection() {
@@ -270,18 +303,30 @@ struct NovelDetail {
   TagsSection() {
     Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
       ForEach(this.vm!.novelInfo?.tags || [], (tag: PixivTag) => {
-        Text(`# ${tag.name}`)
-          .fontSize(13)
-          .fontColor(PixState.currentThemeColor)
-          .padding({
-            left: 8,
-            right: 8,
-            top: 4,
-            bottom: 4
-          })
-          .borderRadius(12)
-          .backgroundColor(ColorUtils.getColorWithAlphaString(PixState.currentThemeColor, 15))
-      })
+        Row({ space: 4 }) {
+          Text(`#${tag.name}`)
+            .fontSize(13)
+            .fontColor(PixState.currentThemeColor)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (tag.translated_name && tag.translated_name !== tag.name) {
+            Text(tag.translated_name)
+              .fontSize(11)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .fontColor($r('sys.color.font_secondary'))
+          }
+        }
+        .padding({
+          left: 8,
+          right: 8,
+          top: 4,
+          bottom: 4
+        })
+        .borderRadius(4)
+        .backgroundColor(ColorUtils.getColorWithAlphaString(PixState.currentThemeColor, 15))
+        .constraintSize({ maxWidth: '100%' })
+      }, (tag: PixivTag) => `${tag.name}_${tag.translated_name ?? ''}`)
     }.width('100%')
   }
   // 简介
@@ -313,6 +358,17 @@ struct NovelDetail {
     .width('100%')
     .borderRadius(12)
     .backgroundColor($r('sys.color.ohos_id_color_hover'))
+    .onClick(() => {
+      const series = this.vm?.novelInfo?.series;
+      if (series && series.id) {
+        const params: SeriesPageParams = {
+          seriesId: series.id,
+          title: series.title,
+          currentNovelId: this.novelId
+        };
+        PixState.pushPage('novel_series', params, true);
+      }
+    })
   }
   // 评论入口
   @Builder
@@ -389,7 +445,13 @@ struct NovelDetail {
     .offset({ x: PixState.buttonPosition === 0 ? -PixState.PageMarginValue : PixState.PageMarginValue, y: -20 })
     .backgroundColor($r('sys.color.ohos_id_color_hover'))
     .onClick(() => {
-      this.vm!.toggleBookmark()
+      if (!this.vm) return;
+      // 已收藏：直接取消；未收藏：弹层选择公/私与收藏标签
+      if (this.vm.isBookmarked) {
+        this.vm.unbookmark();
+      } else {
+        this.showBookmarkSheet = true;
+      }
     })
   }
 
@@ -427,7 +489,8 @@ struct NovelDetail {
 
       if (this.showReadingBars) {
         this.ReadingTopBar()
-        if (this.vm!.isInSeries && this.vm!.hasPrev && this.vm!.hasNext) {
+        // 只要属于系列就显示翻页底栏，prev 不可读时按钮置灰
+        if (this.vm!.isInSeries) {
           this.ReadingBottomBar()
         }
       }
@@ -469,7 +532,7 @@ struct NovelDetail {
   // 原生阅读器
   @Builder
   NativeReader() {
-    Scroll() {
+    Scroll(this.scroller) {
       Column() {
         // 顶部留白
         Blank().height(this.showReadingBars ? (PixState.topRectHeight + 52) : PixState.topRectHeight)
@@ -487,11 +550,22 @@ struct NovelDetail {
         }
         .width('100%')
         .padding({ left: 20, right: 20 })
+        .onAreaChange((_oldValue: Area, newValue: Area) => {
+          this.contentHeight = Number(newValue.height);
+        })
         // 底部留白：动态计算，防止文字被底栏/手势条遮挡
         Blank().height(this.calculateBottomPadding())
       }
       .width('100%')
     }
+    .width('100%')
+    .height('100%')
+    .onAreaChange((_oldValue: Area, newValue: Area) => {
+      this.viewportHeight = Number(newValue.height);
+    })
+    .onDidScroll((_scrollOffset: number, _scrollState: ScrollState) => {
+      this.trackProgress();
+    })
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
     .backgroundColor(Color.Transparent)
@@ -507,6 +581,7 @@ struct NovelDetail {
       }.width(40).height(40)
       .backgroundColor($r('sys.color.button_background_color_transparent'))
       .onClick(() => {
+        this.saveCurrentProgress();
         this.isReadingMode = false;
         this.htmlLoaded = false;
       })
@@ -603,6 +678,15 @@ struct NovelDetail {
           .fontWeight(FontWeight.Bold)
       }.width('100%')
 
+      // 阅读模式：原生 / 网页
+      Column({ space: 12 }) {
+        Text('阅读模式').fontSize(15).fontColor($r('sys.color.font_secondary')).width('100%')
+        Row({ space: 8 }) {
+          this.ReadingModeButton('native', '原生渲染')
+          this.ReadingModeButton('webview', '网页渲染')
+        }
+      }
+
       Column({ space: 12 }) {
         Text('字号').fontSize(15).fontColor($r('sys.color.font_secondary')).width('100%')
         Row({ space: 16 }) {
@@ -619,7 +703,7 @@ struct NovelDetail {
             .selectedColor(PixState.currentThemeColor)
             .onChange((value: number) => {
               if (this.vm) {
-                this.vm.fontSize = Math.round(value);
+                this.vm.setFontSize(Math.round(value));
                 this.htmlLoaded = false;
                 if (this.vm.readingMode == 'webview') {
                   this.loadWebContent();
@@ -653,7 +737,7 @@ struct NovelDetail {
               this.vm!.lineHeight === lh ? PixState.currentThemeColor : $r('sys.color.ohos_id_color_hover'))
             .onClick(() => {
               if (this.vm) {
-                this.vm.lineHeight = lh;
+                this.vm.setLineHeight(lh);
                 this.htmlLoaded = false;
                 if (this.vm.readingMode == 'webview') {
                   this.loadWebContent();
@@ -673,6 +757,30 @@ struct NovelDetail {
         }
       }
     }.padding(24).width('100%')
+  }
+
+  // 阅读模式按钮
+  @Builder
+  ReadingModeButton(mode: string, label: string) {
+    Column() {
+      Text(label)
+        .fontSize(14)
+        .fontColor(this.vm!.readingMode === mode ? Color.White : $r('sys.color.font_primary'))
+    }
+    .height(40)
+    .layoutWeight(1)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(14)
+    .backgroundColor(this.vm!.readingMode === mode ? PixState.currentThemeColor : $r('sys.color.ohos_id_color_hover'))
+    .onClick(() => {
+      if (this.vm) {
+        this.vm.setReadingMode(mode === 'webview' ? 'webview' : 'native');
+        this.htmlLoaded = false;
+        if (this.vm.readingMode == 'webview') {
+          this.loadWebContent();
+        }
+      }
+    })
   }
   // 主题按钮
   @Builder
@@ -720,6 +828,50 @@ struct NovelDetail {
     if (!this.vm.hasTextLoaded) {
       await this.vm.fetchNovelContent();
     }
+    this.tryRestoreProgress();
+  }
+
+  /** 滚动中节流保存阅读进度（每变化 3% 保存一次） */
+  private trackProgress(): void {
+    if (!this.vm || this.vm.readingMode !== 'native' || this.vm.isTextLoading) return;
+    const percent = this.computeReadPercent();
+    if (percent < 0) return;
+    if (Math.abs(percent - this.lastSavedPercent) < 3) return;
+    this.lastSavedPercent = percent;
+    this.vm.saveProgress(percent);
+  }
+
+  /** 立即保存当前阅读进度（退出阅读/离开页面时调用） */
+  private saveCurrentProgress(): void {
+    if (!this.vm || this.vm.readingMode !== 'native' || !this.vm.hasTextLoaded) return;
+    const percent = this.computeReadPercent();
+    if (percent >= 0) {
+      this.vm.saveProgress(percent);
+      this.lastSavedPercent = percent;
+    }
+  }
+
+  /** 计算当前阅读百分比（0-100），无法计算时返回 -1 */
+  private computeReadPercent(): number {
+    const scrollable = this.contentHeight - this.viewportHeight;
+    if (scrollable <= 0) return -1;
+    const yOffset = this.scroller.currentOffset().yOffset;
+    return Math.min(100, Math.max(0, Math.round((yOffset / scrollable) * 100)));
+  }
+
+  /** 恢复上次阅读位置（原生模式，进度 5%~99% 之间才恢复） */
+  private tryRestoreProgress(): void {
+    if (!this.vm || this.vm.readingMode !== 'native') return;
+    const saved = this.vm.savedProgress;
+    if (saved < 5 || saved >= 100) return;
+    // 等待正文布局完成后恢复
+    setTimeout(() => {
+      const scrollable = this.contentHeight - this.viewportHeight;
+      if (scrollable <= 0) return;
+      this.scroller.scrollTo({ xOffset: 0, yOffset: scrollable * saved / 100, animation: false });
+      this.lastSavedPercent = saved;
+      toastUtil.showToast({ message: $r('app.string.resume_reading_toast') });
+    }, 400);
   }
 
   // 加载web文本
@@ -764,12 +916,27 @@ struct NovelDetail {
   private navigateToNovel(direction: 'prev' | 'next') {
     const novel = direction === 'prev' ? this.vm?.prevNovel : this.vm?.nextNovel;
     if (!novel) return;
-    if (!novel.viewable) return; // 不可阅读的直接拦截
+    if (!novel.viewable) {
+      // 不可阅读（如免费试读已到头）时给出提示
+      toastUtil.showToast({ message: $r('app.string.content_loading_failed') });
+      return;
+    }
 
+    this.saveCurrentProgress();
     this.htmlLoaded = false;
+    this.lastSavedPercent = -1;
+    try {
+      this.scroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false });
+    } catch (e) {
+      // webview 模式下 scroller 未挂载，忽略
+    }
     this.vm = new NovelDetailViewModel(novel.id);
     this.vm.fetchDetail();
     this.vm.fetchNovelContent();
+  }
+
+  aboutToDisappear(): void {
+    this.saveCurrentProgress();
   }
 
 }

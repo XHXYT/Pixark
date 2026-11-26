@@ -22,3 +22,11 @@ export interface DetailPageParams {
 export interface NovelDetailParams {
   id: number;
 }
+
+// 小说系列页传参
+export interface SeriesPageParams {
+  seriesId: number;
+  title?: string;
+  /** 当前正在阅读的小说 ID，用于章节列表高亮 */
+  currentNovelId?: number;
+}

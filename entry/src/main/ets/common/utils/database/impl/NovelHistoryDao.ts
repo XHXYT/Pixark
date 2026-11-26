@@ -37,11 +37,34 @@ export class NovelHistoryTable extends AutoTable<NovelHistoryInfo> {
       // 已存在：更新主键和访问时间，然后执行 update
       info.id = existingList[0].id;
       info.accessTime = new Date().getTime(); // 刷新浏览时间
+      // 保留已保存的阅读进度（构造函数不携带进度，防止被重置为 0）
+      info.readProgress = existingList[0].readProgress;
       await this.update(info);
     } else {
       // 不存在：直接插入
       await this.insert(info);
     }
+  }
+
+  /**
+   * 仅更新阅读进度（0-100），不刷新 access_time
+   */
+  async updateProgress(novelId: number, progress: number): Promise<void> {
+    const predicates = this.getPredicates().equalTo('novel_id', novelId);
+    const existingList = await this.query(predicates);
+    if (existingList.length === 0) return;
+    const info = existingList[0];
+    info.readProgress = progress;
+    await this.update(info);
+  }
+
+  /**
+   * 查询指定小说的阅读进度（无记录时返回 0）
+   */
+  async queryProgress(novelId: number): Promise<number> {
+    const predicates = this.getPredicates().equalTo('novel_id', novelId);
+    const list = await this.query(predicates);
+    return list.length > 0 ? (list[0].readProgress ?? 0) : 0;
   }
 
   /**

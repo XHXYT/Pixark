@@ -52,6 +52,10 @@ export default class NovelHistoryInfo {
   @Column({ name: 'access_time', type: 'INTEGER', notNull: true })
   accessTime: number = 0;
 
+  // 阅读进度（0-100 百分比，0 表示未记录）
+  @Column({ name: 'read_progress', type: 'REAL' })
+  readProgress: number = 0;
+
   /**
    * 构造函数，直接传入 API 返回的 PixivNovel 对象
    */

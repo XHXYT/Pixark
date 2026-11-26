@@ -86,10 +86,10 @@ class UgoiraCacheService {
     const frames: UgoiraFrame[] = [];
     for (const item of manifest.frames) {
       const path = `${dir}/${item.file}`;
-      if (!fileIo.accessSync(path)) {
+      if (!await fileIo.access(path)) {
         throw new Error(`frame missing: ${item.file}`);
       }
-      const buf = this.readFile(path);
+      const buf = await this.readFile(path);
       const pixelMap = await this.decodeFrame(buf, targetWidthPx);
       frames.push({ pixelMap: pixelMap, delay: item.delay > 0 ? item.delay : 100 });
     }
@@ -110,10 +110,10 @@ class UgoiraCacheService {
     const frames: GifFrameInput[] = [];
     for (const item of manifest.frames) {
       const path = `${dir}/${item.file}`;
-      if (!fileIo.accessSync(path)) {
+      if (!await fileIo.access(path)) {
         throw new Error(`frame missing: ${item.file}`);
       }
-      const buf = this.readFile(path);
+      const buf = await this.readFile(path);
       const source = image.createImageSource(buf);
       try {
         const pixelMap = await source.createPixelMap();
@@ -140,12 +140,12 @@ class UgoiraCacheService {
 
   /** 磁盘清单不存在时拉 metadata + zip 解压落盘，返回清单 */
   private async ensureManifest(illustId: number): Promise<UgoiraManifest> {
-    let manifest = this.readManifest(illustId);
+    let manifest = await this.readManifest(illustId);
     if (manifest === null) {
       const meta = await pixiv.getUgoiraMetadata(illustId);
       const zipBytes = await pixiv.fetchBytes(meta.zip_urls.medium);
-      this.extractFrames(illustId, zipBytes, meta);
-      manifest = this.readManifest(illustId);
+      await this.extractFrames(illustId, zipBytes, meta);
+      manifest = await this.readManifest(illustId);
     }
     if (manifest === null) {
       throw new Error('empty ugoira manifest');
@@ -176,32 +176,33 @@ class UgoiraCacheService {
     }
   }
 
-  /** zip 解压到缓存目录并写入清单（已存在时先清空重建） */
-  private extractFrames(illustId: number, zipBytes: ArrayBuffer, meta: UgoiraMetadata): void {
+  /** zip 解压到缓存目录并写入清单（已存在时先清空重建），全程异步 IO 不阻塞 UI 线程 */
+  private async extractFrames(illustId: number, zipBytes: ArrayBuffer, meta: UgoiraMetadata): Promise<void> {
     const root = this.rootDir();
-    if (!fileIo.accessSync(root)) {
-      fileIo.mkdirSync(root, true);
+    if (!await fileIo.access(root)) {
+      await fileIo.mkdir(root, true);
     }
     const dir = this.framesDir(illustId);
-    if (fileIo.accessSync(dir)) {
-      fileIo.rmdirSync(dir);
+    if (await fileIo.access(dir)) {
+      await fileIo.rmdir(dir);
     }
-    fileIo.mkdirSync(dir, true);
+    await fileIo.mkdir(dir, true);
 
     const zipPath = `${root}/${illustId}.zip`;
-    const zipFile = fileIo.openSync(zipPath,
+    const zipFile = await fileIo.open(zipPath,
       fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
     try {
-      fileIo.writeSync(zipFile.fd, zipBytes);
+      await fileIo.write(zipFile.fd, zipBytes);
     } finally {
-      fileIo.closeSync(zipFile);
+      await fileIo.close(zipFile);
     }
     try {
-      zlib.decompressFile(zipPath, dir);
+      // Promise 形式：等待解压完成，避免读帧时竞态
+      await zlib.decompressFile(zipPath, dir);
     } finally {
       // 无论成败都清理临时 zip
       try {
-        fileIo.unlinkSync(zipPath);
+        await fileIo.unlink(zipPath);
       } catch (e) { /* 忽略 */ }
     }
     // 写清单（帧名 + 延迟）
@@ -212,22 +213,22 @@ class UgoiraCacheService {
       })
     };
     const manifestPath = `${dir}/meta.json`;
-    const file = fileIo.openSync(manifestPath,
+    const file = await fileIo.open(manifestPath,
       fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
     try {
-      fileIo.writeSync(file.fd, JSON.stringify(manifest));
+      await fileIo.write(file.fd, JSON.stringify(manifest));
     } finally {
-      fileIo.closeSync(file);
+      await fileIo.close(file);
     }
   }
 
-  private readManifest(illustId: number): UgoiraManifest | null {
+  private async readManifest(illustId: number): Promise<UgoiraManifest | null> {
     try {
       const path = `${this.framesDir(illustId)}/meta.json`;
-      if (!fileIo.accessSync(path)) {
+      if (!await fileIo.access(path)) {
         return null;
       }
-      const raw = this.readFileText(path);
+      const raw = await this.readFileText(path);
       const manifest = JSON.parse(raw) as UgoiraManifest;
       if (manifest === null || manifest.frames === undefined || manifest.frames.length === 0) {
         return null;
@@ -239,20 +240,20 @@ class UgoiraCacheService {
     }
   }
 
-  private readFile(path: string): ArrayBuffer {
-    const file = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY);
+  private async readFile(path: string): Promise<ArrayBuffer> {
+    const file = await fileIo.open(path, fileIo.OpenMode.READ_ONLY);
     try {
-      const stat = fileIo.statSync(file.fd);
+      const stat = await fileIo.stat(file.fd);
       const buf = new ArrayBuffer(stat.size);
-      fileIo.readSync(file.fd, buf);
+      await fileIo.read(file.fd, buf);
       return buf;
     } finally {
-      fileIo.closeSync(file);
+      await fileIo.close(file);
     }
   }
 
-  private readFileText(path: string): string {
-    const buf = this.readFile(path);
+  private async readFileText(path: string): Promise<string> {
+    const buf = await this.readFile(path);
     return util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(buf));
   }
 

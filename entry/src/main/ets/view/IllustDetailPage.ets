@@ -21,6 +21,7 @@ import { CustomTransition } from "../common/utils/customtransition/CustomNavigat
 import { CardUtil } from "../common/utils/CardUtil";
 import { createLogger } from "../common/utils/Logger";
 import { CommentPanel } from "./CommentPanel";
+import { BookmarkSheet, BookmarkResult } from "../components/BookmarkSheet";
 import { muteFilter, MuteReason } from "../services/MuteFilter";
 import { bookTagStore } from "../services/BookTagStore";
 import { mangaVM } from "../viewmodel/MangaViewModel";
@@ -271,6 +272,8 @@ struct IllustDetailContent {
   @Local showTagDetail: boolean = false
   /** 当前选中标签是否已收藏 */
   @Local tagBookmarked: boolean = false
+  /** 收藏弹层（公/私 + 标签选择） */
+  @Local showBookmarkSheet: boolean = false
 
   @Event onImageLarge: (show: boolean) => void
   @Event onTitle: (title: string) => void
@@ -574,7 +577,35 @@ struct IllustDetailContent {
     }
     .functionButtonStyle(PixState.buttonPosition === 0, this.iDV.isBookmarked)
     .onClick(() => {
-      this.iDV.bookmarkOrCancel()
+      if (this.iDV.isBookmarked) {
+        this.iDV.unbookmark()
+      } else {
+        this.showBookmarkSheet = true
+      }
+    })
+    .bindSheet(this.showBookmarkSheet!!, this.BookmarkSheetBuilder(), {
+      height: '60%',
+      dragBar: true,
+      onDisappear: () => {
+        this.showBookmarkSheet = false
+      }
+    })
+  }
+
+  /** 收藏弹层：公/私 + 收藏标签 */
+  @Builder
+  BookmarkSheetBuilder() {
+    BookmarkSheet({
+      workTitle: this.iDV.detailData?.title ?? '',
+      tagCandidates: this.iDV.detailData?.tags.map((t: PixivTag) => t.name) ?? [],
+      defaultPrivate: appSettings.private_collecting,
+      onConfirm: (result: BookmarkResult) => {
+        this.showBookmarkSheet = false
+        this.iDV.bookmarkWithDetail(result.restrict, result.tags)
+      },
+      onCancel: () => {
+        this.showBookmarkSheet = false
+      }
     })
   }
 
@@ -705,15 +736,18 @@ struct IllustDetailContent {
     Row() {
       Row({ space: 8 }) {
         SymbolGlyph($r('sys.symbol.ellipsis_message_1'))
+          .fontColor([$r('sys.color.font_primary')])
           .fontSize(19)
         Text('查看评论')
           .fontSize(16)
       }
       Blank()
       SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontColor([$r('sys.color.font_tertiary')])
         .fontSize(19)
     }
     .width('100%')
+    .padding({ top: 10, bottom: 10 })
     .borderRadius(12)
     .onClick(() => {
       this.showCommentPanel = true

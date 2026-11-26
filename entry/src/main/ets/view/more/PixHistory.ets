@@ -135,6 +135,10 @@ struct PixHistory {
               Row({ space: 6 }) {
                 Text($r('app.string.num_words', item.textLength))
                   .fontSize(12).fontColor($r('sys.color.ohos_id_color_text_secondary'))
+                if (item.readProgress > 0 && item.readProgress < 100) {
+                  Text($r('app.string.read_progress_percent', Math.round(item.readProgress)))
+                    .fontSize(12).fontColor(PixState.currentThemeColor)
+                }
                 if (item.seriesTitle) {
                   Text() {
                     Span($r('app.string.series'))

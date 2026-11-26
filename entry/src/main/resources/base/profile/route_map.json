@@ -134,6 +134,11 @@
       "name": "manga",
       "pageSourceFile": "src/main/ets/view/more/MangaPage.ets",
       "buildFunction": "MangaPageBuilder"
+    },
+    {
+      "name": "novel_series",
+      "pageSourceFile": "src/main/ets/view/SeriesPage.ets",
+      "buildFunction": "SeriesPageBuilder"
     }
   ]
 }

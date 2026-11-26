@@ -479,8 +479,8 @@ export class PixivService {
   // ==============================
 
   /** 收藏小说 */
-  async addNovelBookmark(novel_id: number, restrict: 'public' | 'private' = 'public'): Promise<void> {
-    return this.interaction.addNovelBookmark(novel_id, restrict);
+  async addNovelBookmark(novel_id: number, restrict: 'public' | 'private' = 'public', tags: string[] = []): Promise<void> {
+    return this.interaction.addNovelBookmark(novel_id, restrict, tags);
   }
 
   /** 取消收藏小说 */

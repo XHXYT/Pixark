@@ -1,6 +1,6 @@
 import { createLogger } from '../common/utils/Logger';
 import { pixiv } from '../services/PixivService';
-import { PixivNovel, PrevNovel, SeriesNavigation } from '../services/PixivTypes';
+import { PixivNovel, PixivTag, PrevNovel, SeriesNavigation } from '../services/PixivTypes';
 import { historyVM } from './HistoryViewModel';
 import { UISettings } from '../common/entity/SettingsModel';
 import { ReadingMode, getThemeConfig } from '../common/entity/NovelModel';
@@ -26,11 +26,48 @@ export class NovelDetailViewModel {
   @Trace fontSize: number = 18;
   @Trace lineHeight: number = 1.8;
 
+  /** 上次阅读进度（0-100，0 表示未记录） */
+  @Trace savedProgress: number = 0;
+
   private novelId: number = 0;
 
   constructor(id: number) {
     this.novelId = id;
+    // 阅读设置从持久化配置恢复
+    this.readingMode = UISettings.reading_mode === 'webview' ? 'webview' : 'native';
+    this.fontSize = UISettings.reading_font_size;
+    this.lineHeight = UISettings.reading_line_height;
     logger.info(`Constructor created with ID: ${id}`);
+  }
+
+  /** 切换阅读模式并持久化 */
+  setReadingMode(mode: ReadingMode): void {
+    this.readingMode = mode;
+    UISettings.reading_mode = mode;
+  }
+
+  /** 设置字号并持久化 */
+  setFontSize(size: number): void {
+    this.fontSize = size;
+    UISettings.reading_font_size = size;
+  }
+
+  /** 设置行高并持久化 */
+  setLineHeight(lh: number): void {
+    this.lineHeight = lh;
+    UISettings.reading_line_height = lh;
+  }
+
+  /** 加载本地保存的阅读进度 */
+  async loadSavedProgress(): Promise<void> {
+    this.savedProgress = await historyVM.getNovelProgress(this.novelId);
+  }
+
+  /** 保存阅读进度（0-100） */
+  saveProgress(progress: number): void {
+    if (progress === this.savedProgress) return;
+    this.savedProgress = progress;
+    historyVM.saveNovelProgress(this.novelId, progress);
   }
 
   async fetchDetail() {
@@ -42,6 +79,7 @@ export class NovelDetailViewModel {
       if (this.novelInfo) {
         historyVM.addNovelHistory(this.novelInfo);
       }
+      this.loadSavedProgress();
     } catch (e) {
       logger.error(`fetchDetail error:`, JSON.stringify(e));
     } finally {
@@ -137,7 +175,7 @@ export class NovelDetailViewModel {
   }
 
   get isInSeries(): boolean {
-    return !!this.novelInfo?.series;
+    return !!this.novelInfo?.series?.id;
   }
 
   get estimatedReadTime(): string {
@@ -228,18 +266,37 @@ export class NovelDetailViewModel {
     return `${(count / 10000).toFixed(1)}万字`;
   }
 
-  async toggleBookmark() {
+  /** 收藏小说（带公开/私密与收藏标签） */
+  async bookmark(restrict: 'public' | 'private', tags: string[] = []) {
     if (this.isBookmarkLoading) return;
     this.isBookmarkLoading = true;
     try {
-      if (this.isBookmarked) await pixiv.deleteNovelBookmark(this.novelId);
-      else await pixiv.addNovelBookmark(this.novelId);
-      this.isBookmarked = !this.isBookmarked;
+      await pixiv.addNovelBookmark(this.novelId, restrict, tags);
+      this.isBookmarked = true;
     } catch (e) {
       logger.error(e);
     } finally {
       this.isBookmarkLoading = false;
     }
+  }
+
+  /** 取消收藏小说 */
+  async unbookmark() {
+    if (this.isBookmarkLoading) return;
+    this.isBookmarkLoading = true;
+    try {
+      await pixiv.deleteNovelBookmark(this.novelId);
+      this.isBookmarked = false;
+    } catch (e) {
+      logger.error(e);
+    } finally {
+      this.isBookmarkLoading = false;
+    }
+  }
+
+  /** 候选收藏标签：作品自身标签 */
+  get tagCandidates(): string[] {
+    return (this.novelInfo?.tags || []).map((tag: PixivTag): string => tag.name);
   }
 
 }

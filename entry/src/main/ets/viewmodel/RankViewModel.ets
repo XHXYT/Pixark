@@ -66,8 +66,8 @@ export class RankViewModel implements IIllustSwiperProvider {
     this.fetchRanking();
   }
 
-  /** 加载排行榜数据，返回是否成功（失败供冷启动自动重试判断） */
-  async fetchRanking(): Promise<boolean> {
+  /** 加载排行榜数据，返回是否成功（失败供冷启动自动重试判断）；showError 控制失败是否弹 toast */
+  async fetchRanking(showError: boolean = true): Promise<boolean> {
     // 切换模式时，如果当前 mode 不再支持，自动回退
     // 获取当前模式下的可用 modes (优先用用户自定义的，没有则用全量默认)
     const supportedModes = appSettings.novel_mode
@@ -114,16 +114,19 @@ export class RankViewModel implements IIllustSwiperProvider {
       return true;
     } catch (e) {
       logger.error(`[fetchRanking] 请求失败: ${JSON.stringify(e)}`);
-      toastUtil.showToast({ message: '加载排行榜失败' });
+      if (showError) {
+        toastUtil.showToast({ message: '加载排行榜失败' });
+      }
       return false;
     } finally {
       this.isLoading = false;
     }
   }
 
-  /** 冷启动首载：立即加载（Token 过期由 401 自愈等待静默刷新后重试），失败 2.5s 后自动重试一次 */
+  /** 冷启动首载：立即加载（Token 过期由 401 自愈等待静默刷新后重试），失败 2.5s 后自动重试一次；
+   *  首载失败不弹 toast（自动重试大概率恢复），重试仍失败才提示用户 */
   async initialLoad(): Promise<void> {
-    const ok = await this.fetchRanking();
+    const ok = await this.fetchRanking(false);
     if (!ok) {
       await new Promise<void>((resolve: (value: void) => void) => {
         setTimeout(() => resolve(), 2500);
