@@ -33,6 +33,16 @@ export class EpubChapter {
   bodyHtml: string = '';
 }
 
+/** 单本 EPUB 组装片段（系列合并导出：多本片段合并进同一 EpubBook） */
+export class EpubFragments {
+  title: string = '';
+  author: string = '';
+  identifier: string = '';
+  cover: EpubImage | null = null;
+  chapters: EpubChapter[] = [];
+  images: EpubImage[] = [];
+}
+
 /** EPUB 书稿输入 */
 export class EpubBook {
   title: string = '';

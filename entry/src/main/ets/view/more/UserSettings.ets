@@ -275,18 +275,28 @@ struct UserSettings {
       }),
       new CustomItemInfo({
         symbol: $r('sys.symbol.doc_plaintext'),
-        title: $r('app.string.novel_export_on_download'),
-        subtitle: $r('app.string.novel_export_on_download_sub'),
+        title: $r('app.string.novel_export_format'),
         type: ItemActionType.MENU,
         id: 'novel_export_format',
         value: appSettings.novel_export_format,
         menuOptions: [
-          new MenuOption('none', $r('app.string.novel_export_none')),
           new MenuOption('txt', $r('app.string.novel_export_txt')),
           new MenuOption('epub', $r('app.string.novel_export_epub'))
         ],
         onChange: (value) => {
           appSettings.novel_export_format = value as string
+          appSettings.save()
+        }
+      }),
+      new CustomItemInfo({
+        symbol: $r('sys.symbol.share'),
+        title: $r('app.string.novel_auto_export'),
+        subtitle: $r('app.string.novel_auto_export_sub'),
+        type: ItemActionType.TOGGLE,
+        id: 'novel_auto_export',
+        value: appSettings.novel_auto_export,
+        onChange: (value) => {
+          appSettings.novel_auto_export = value as boolean
           appSettings.save()
         }
       }),

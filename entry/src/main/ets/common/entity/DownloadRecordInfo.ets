@@ -96,6 +96,18 @@ export default class DownloadRecordInfo {
   work_type: string = 'illust';
 
   /**
+   * 小说系列 ID（小说记录用，0 = 无系列/旧数据未记录；插画恒 0）
+   */
+  @Column({ name: 'series_id', type: 'INTEGER' })
+  series_id: number = 0;
+
+  /**
+   * 小说系列标题（小说记录用，series_id > 0 时有效）
+   */
+  @Column({ name: 'series_title', type: 'TEXT' })
+  series_title: string = '';
+
+  /**
    * 创建时间
    */
   @Column({ name: 'create_time', type: 'INTEGER', notNull: true })

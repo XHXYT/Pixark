@@ -71,7 +71,12 @@ export struct Home {
                   }
                 }
                 .onClick(() => {
-                  const params: UserDetailParams = { id: user.id, user: user }
+                  // 按当前模式定位默认作品类型：小说模式进画师页直接看小说，插画模式看插画
+                  const params: UserDetailParams = {
+                    id: user.id,
+                    user: user,
+                    worksType: appSettings.novel_mode ? 'novel' : 'illust'
+                  };
                   PixState.pushPage('user_detail', params, true);
                 })
               })

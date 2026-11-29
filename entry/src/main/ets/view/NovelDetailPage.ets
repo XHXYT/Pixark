@@ -1,8 +1,9 @@
 import { LengthMetrics, componentUtils, display, window } from '@kit.ArkUI';
 import { NovelDetailViewModel } from '../viewmodel/NovelDetailViewModel';
 import { PixivImageComponent } from '../components/PixivImage';
+import { PixivImageViewer } from '../components/ImageViewer';
 import { PixState, _PixState } from '../entryability/AppState';
-import { PixivTag } from '../services/PixivTypes';
+import { PixivIllust, PixivImage, PixivTag } from '../services/PixivTypes';
 import { NaviContainer } from '../components/NaviContainer';
 import { FrostedTopBar, frostedBarHeight } from '../components/FrostedTopBar';
 import { CommentPanel } from './CommentPanel';
@@ -52,6 +53,7 @@ struct NovelDetail {
   @Local showCommentPanel: boolean = false;
   @Local showReadingBars: boolean = true;
   @Local showBookmarkSheet: boolean = false;
+  @Local showCoverViewer: boolean = false;
   @Local captionExpanded: boolean = false;
   @Local captionTruncated: boolean = false;
 
@@ -110,6 +112,11 @@ struct NovelDetail {
         }
       },
       onBackPressed: () => {
+        // 封面大图查看器打开时，返回先关闭查看器而不是退出详情页
+        if (this.showCoverViewer) {
+          this.showCoverViewer = false;
+          return true;
+        }
         if (this.isReadingMode) {
           this.saveCurrentProgress();
           this.isReadingMode = false;
@@ -219,6 +226,26 @@ struct NovelDetail {
         .position({ x: 0, y: 0 })
       // 底部收藏
       this.BottomActionBar()
+
+      // 封面全屏大图查看器（复用插画查看器：单击关闭、可下载封面）
+      if (this.showCoverViewer) {
+        PixivImageViewer({
+          imageUrls: this.coverViewerImages(),
+          startIndex: 0,
+          onClose: () => {
+            this.showCoverViewer = false;
+          },
+          onDownload: (_index: number) => {
+            this.downloadCover();
+          },
+          onShare: (_url: string, _index: number) => {
+          }
+        })
+          .width('100%')
+          .height('100%')
+          .backgroundColor('#000000')
+          .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseOut }))
+      }
     }
     .width('100%').height('100%')
     .bindSheet(this.showBookmarkSheet!!, this.BookmarkSheetBuilder(), {
@@ -293,6 +320,14 @@ struct NovelDetail {
           imageUrl: this.vm?.novelInfo?.image_urls?.medium || '',
           imageObjectFit: ImageFit.Cover,
           imageBorder: { radius: 12 },
+          // 组件默认 HitTestMode.None（不响应触摸），必须开启 needClick 才能收到点击
+          needClick: true,
+          onImageClick: (_url: string) => {
+            // 点击封面打开全屏大图查看器（可缩放、可下载封面）
+            if (this.vm?.novelInfo?.image_urls) {
+              this.showCoverViewer = true;
+            }
+          },
           onLoadListener: (w?: number, h?: number) => {
             if (w !== undefined && h !== undefined && w > 0 && h > 0) {
               this.coverAspect = w / h
@@ -400,6 +435,9 @@ struct NovelDetail {
       // 超出 hero 动画高度的部分被 hero 的 clip 裁掉
       .height(this.heroHeight() + frostedBarHeight() + this.titleExtra)
       .linearGradient({ direction: GradientDirection.Bottom, colors: [['#00000000', 0.4], ['#CC000000', 1.0]] })
+      // 关键：渐变层盖满 hero 且 z 序在封面卡片之上，默认拦截触摸导致封面点击无效；
+      // Transparent 让空白区域穿透到下层封面卡片，标题/作者的点击不受影响
+      .hitTestBehavior(HitTestMode.Transparent)
     }
     .width('100%')
     // hero 顶到屏幕顶端（模糊背景蔓延到磨砂顶栏后）；高度用动画值 titleAnimExtra 平滑过渡，
@@ -719,6 +757,48 @@ struct NovelDetail {
         this.showBookmarkSheet = true;
       }
     })
+  }
+
+  /** 封面大图查看器数据：单元素图片列表（小说封面无 original，最高large） */
+  private coverViewerImages(): PixivImage[] {
+    const urls = this.vm?.novelInfo?.image_urls;
+    if (!urls) {
+      return [];
+    }
+    const cover: PixivImage = {
+      large: urls.large || urls.medium,
+      medium: urls.medium || urls.large,
+      square_medium: urls.square_medium || urls.medium,
+      original: urls.large
+    };
+    return [cover];
+  }
+
+  /** 下载小说封面图（复用插画下载链路：以小说信息构造精简作品对象） */
+  private downloadCover(): void {
+    const novel = this.vm?.novelInfo;
+    if (!novel || !novel.image_urls) {
+      return;
+    }
+    const coverInfo: PixivIllust = {
+      id: novel.id,
+      title: novel.title,
+      type: 'illust',
+      caption: novel.caption ?? '',
+      user: novel.user,
+      image_urls: novel.image_urls,
+      tags: novel.tags,
+      tools: [],
+      create_date: novel.create_date,
+      width: 0,
+      height: 0,
+      total_view: novel.total_view,
+      total_bookmarks: novel.total_bookmarks,
+      is_bookmarked: novel.is_bookmarked,
+      page_count: 1
+    };
+    // work_type='novel_cover'：记录里 illust_id 存 novel_id，下载管理点击时跳小说详情而非插画详情
+    downloaderVM.addTask(_PixState.Context, coverInfo, novel.image_urls.large || novel.image_urls.medium, 'novel_cover');
   }
 
   // 阅读界面
@@ -2109,10 +2189,12 @@ struct NovelDetail {
       vm.prefetchNovelAssets().catch((e: BusinessError) => {
         logger.warn(`prefetch novel assets failed: ${e.message}`);
       });
-      if (appSettings.novel_export_format === 'txt') {
-        await this.saveNovelTxt();
-      } else if (appSettings.novel_export_format === 'epub') {
-        await this.saveNovelEpub();
+      if (appSettings.novel_auto_export) {
+        if (appSettings.novel_export_format === 'epub') {
+          await this.saveNovelEpub();
+        } else {
+          await this.saveNovelTxt();
+        }
       }
     }
   }

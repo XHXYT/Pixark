@@ -14,7 +14,7 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { _PixState } from '../entryability/AppState';
 import { toastUtil } from '../common/utils/ToastUtils';
-import { EpubBook, EpubChapter, EpubImage, buildEpubBytes, escapeXml, guessImageExt, imageMimeOfExt } from '../services/EpubWriter';
+import { EpubBook, EpubChapter, EpubFragments, EpubImage, buildEpubBytes, escapeXml, guessImageExt, imageMimeOfExt } from '../services/EpubWriter';
 
 const logger = createLogger('NovelDetailVM');
 
@@ -284,6 +284,13 @@ export class NovelDetailViewModel {
     } finally {
       this.isTextLoading = false;
     }
+  }
+
+  /** 系列合并导出用：仅从磁盘缓存装载详情+正文（不联网）；详情/正文缓存缺失返回 false */
+  async loadFromCacheOnly(): Promise<boolean> {
+    await this.loadDetailCache();
+    await this.loadOfflineCache(true);
+    return this.novelInfo !== null && this.paragraphs.length > 0;
   }
 
   /** 缓存渲染前正文（离线阅读用），失败仅记日志；下载登记时也调用以确保缓存落盘 */
@@ -1041,10 +1048,11 @@ export class NovelDetailViewModel {
   }
 
   /**
-   * 生成整本 EPUB 字节流（EPUB 3.0，插图/表情/封面全嵌入）。
+   * 组装单本 EPUB 片段（章节/图片/封面/元数据）。
+   * filePrefix：系列合并导出时传各话前缀，避免包内资源/章节路径冲突；单本导出传空。
    * 返回 null 表示正文未就绪；个别资源拉取失败仅降级（跳过该图）。
    */
-  async buildEpubBytes(): Promise<Uint8Array | null> {
+  async buildEpubFragments(filePrefix: string = ''): Promise<EpubFragments | null> {
     const info: PixivNovel | null = this.novelInfo;
     if (info === null || this.paragraphs.length === 0) {
       return null;
@@ -1100,7 +1108,7 @@ export class NovelDetailViewModel {
       }
       const ext: string = guessImageExt(url);
       const img: EpubImage = new EpubImage();
-      img.name = `images/${isEmoji ? 'emoji' : 'img'}${String(isEmoji ? emojiSeq++ : imgSeq++).padStart(3, '0')}.${ext}`;
+      img.name = `images/${filePrefix}${isEmoji ? 'emoji' : 'img'}${String(isEmoji ? emojiSeq++ : imgSeq++).padStart(3, '0')}.${ext}`;
       img.mime = imageMimeOfExt(ext);
       img.bytes = okBytes[url];
       images.push(img);
@@ -1115,7 +1123,7 @@ export class NovelDetailViewModel {
       if (paras[i].isTitle && i > 0) {
         fileSeq++;
       }
-      chapterFileOfPara.push(`text/ch${String(fileSeq).padStart(3, '0')}.xhtml`);
+      chapterFileOfPara.push(`text/${filePrefix}ch${String(fileSeq).padStart(3, '0')}.xhtml`);
     }
 
     // —— pass3: body 组装（成功资源才生成引用，失败插图降级占位、失败表情剔除）——
@@ -1146,7 +1154,7 @@ export class NovelDetailViewModel {
       if (coverBytes !== null) {
         const ext: string = guessImageExt(coverUrl);
         cover = new EpubImage();
-        cover.name = `images/cover.${ext}`;
+        cover.name = `images/${filePrefix}cover.${ext}`;
         cover.mime = imageMimeOfExt(ext);
         cover.bytes = coverBytes;
       } else {
@@ -1154,14 +1162,33 @@ export class NovelDetailViewModel {
       }
     }
 
+    const frag: EpubFragments = new EpubFragments();
+    frag.title = info.title;
+    frag.author = info.user?.name ?? '';
+    frag.identifier = `pixiv-novel-${info.id}`;
+    frag.cover = cover;
+    frag.chapters = chapters;
+    frag.images = images;
+    return frag;
+  }
+
+  /**
+   * 生成整本 EPUB 字节流（EPUB 3.0，插图/表情/封面全嵌入）。
+   * 返回 null 表示正文未就绪；个别资源拉取失败仅降级（跳过该图）。
+   */
+  async buildEpubBytes(): Promise<Uint8Array | null> {
+    const frag: EpubFragments | null = await this.buildEpubFragments();
+    if (frag === null) {
+      return null;
+    }
     const book: EpubBook = new EpubBook();
-    book.title = info.title;
-    book.author = info.user?.name ?? '';
+    book.title = frag.title;
+    book.author = frag.author;
     book.language = 'ja';
-    book.identifier = `pixiv-novel-${info.id}`;
-    book.cover = cover;
-    book.chapters = chapters;
-    book.images = images;
+    book.identifier = frag.identifier;
+    book.cover = frag.cover;
+    book.chapters = frag.chapters;
+    book.images = frag.images;
     return buildEpubBytes(book);
   }
 

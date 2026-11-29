@@ -12,6 +12,15 @@ import { appSettings } from "../../common/entity/SettingsModel";
 
 const logger = createLogger('DownloadManager');
 
+/** 下载列表分区：单条记录或同系列小说折叠组 */
+class NovelSection {
+  key: string = '';
+  isSeries: boolean = false;
+  seriesId: number = 0;
+  seriesTitle: string = '';
+  records: DownloadRecordInfo[] = [];
+}
+
 
 @Builder
 export function DownloadManagerBuilder() {
@@ -24,6 +33,8 @@ struct DownloadManager {
 
   @Local showMenu: boolean = false
   @Local dVM: DownloadsViewModel = downloaderVM
+  /** 已展开的系列 ID 集合（默认全部折叠） */
+  @Local expandedSeries: Set<number> = new Set()
   private pageStack: NavPathStack = new NavPathStack()
   private panOptionL: PanGestureOptions = new PanGestureOptions({ direction: PanDirection.Left })
   private panOptionR: PanGestureOptions = new PanGestureOptions({ direction: PanDirection.Right })
@@ -88,79 +99,64 @@ struct DownloadManager {
     .width('100%')
     // 列表区域
     List({ space: 8 }) {
-      ForEach(this.dVM.displayList, (item: DownloadRecordInfo) => {
-        ListItem() {
-          Row() {
-            if (this.dVM.isEditMode) {
-              Checkbox()
-                .select(this.dVM.isSelected(item.task_id))
-                .shape(CheckBoxShape.CIRCLE)
-                .margin({ right: 12 })
-            }
-            if (this.dVM.isNovelRecord(item)) {
-              // 小说记录：仿历史记录小说列表的卡片风格
-              this.NovelCardBuilder(item)
-            } else {
-              Column({ space: 5 }) {
-                Row() {
-                  // 左侧：作品信息
-                  this.TitleBuilder(item)
-                  // 右侧：状态与操作
-                  if (!this.dVM.isEditMode) {
-                    this.StatusActions(item)
-                  }
-                }
-                .width('100%')
-                if (item.status == request.agent.State.RUNNING) {
-                  Progress({ value: item.progress, type: ProgressType.Linear })
-                }
+      ForEach(this.buildSections(), (section: NovelSection) => {
+        if (section.isSeries) {
+          // 同系列小说折叠组
+          ListItem() {
+            this.SeriesCardBuilder(section)
+          }
+          .transition({
+            type: TransitionType.Insert,
+            opacity: 0,
+          })
+          .transition({
+            type: TransitionType.Delete,
+            opacity: 0,
+            scale: { x: 0.95, y: 0.95 }
+          })
+        } else {
+          ListItem() {
+            this.SingleCardBuilder(section.records[0])
+          }
+          .onClick(() => {
+            const item = section.records[0];
+            if (!this.dVM.isEditMode) {
+              if (this.dVM.isNovelRecord(item)) {
+                // 打开小说详情（可离线阅读）
+                this.openNovel(item.illust_id);
+              } else if (this.dVM.isNovelCoverRecord(item)) {
+                // 小说封面记录：illust_id 存的是 novel_id，跳小说详情而非插画详情
+                this.openNovel(item.illust_id);
+              } else {
+                // 打开插画详情
+                this.openIllust(item.illust_id);
               }
-            }
-          }
-          .borderRadius(16)
-          .backgroundColor(this.dVM.isNovelRecord(item)
-            ? $r('sys.color.comp_background_list_card')
-            : $r('sys.color.button_background_color_transparent'))
-          .padding(this.dVM.isNovelRecord(item)
-            ? { left: 12, right: 12, top: 12, bottom: 12 }
-            : { left: 16, right: 16, top: appSettings.show_thumbnail ? 4 : 16, bottom: appSettings.show_thumbnail ? 4 : 16 })
-          // 编辑模式下小说卡片整卡片着色反馈（与历史记录列表一致）
-          .foregroundColor(this.dVM.isNovelRecord(item) && this.dVM.isEditMode
-            ? this.dVM.isSelected(item.task_id) ? '#33007DFF' : '#22000000'
-            : undefined)
-        }
-        .onClick(() => {
-          if (!this.dVM.isEditMode) {
-            if (this.dVM.isNovelRecord(item)) {
-              // 打开小说详情（可离线阅读）
-              this.openNovel(item.illust_id);
             } else {
-              // 打开插画详情
-              this.openIllust(item.illust_id);
+              this.dVM.toggleSelect(item.task_id);
             }
-          } else {
-            this.dVM.toggleSelect(item.task_id);
-          }
-        })
-        .swipeAction(this.dVM.isEditMode ? undefined : {
-          end: { builder: () => { this.DeleteSwipeButton(item) } }
-        })
-        // 组件出现时的动画 (透明度从 0 到 1)
-        .transition({
-          type: TransitionType.Insert,
-          opacity: 0,
-        })
-        // 组件消失时的动画 (透明度从 1 到 0，同时轻微缩小)
-        .transition({
-          type: TransitionType.Delete,
-          opacity: 0,
-          scale: { x: 0.95, y: 0.95 }
-        })
-      }, (item: DownloadRecordInfo) => item.task_id)
+          })
+          .swipeAction(this.dVM.isEditMode ? undefined : {
+            end: { builder: () => { this.DeleteSwipeButton(section.records[0]) } }
+          })
+          // 组件出现时的动画 (透明度从 0 到 1)
+          .transition({
+            type: TransitionType.Insert,
+            opacity: 0,
+          })
+          // 组件消失时的动画 (透明度从 1 到 0，同时轻微缩小)
+          .transition({
+            type: TransitionType.Delete,
+            opacity: 0,
+            scale: { x: 0.95, y: 0.95 }
+          })
+        }
+      }, (section: NovelSection) => section.key)
     }
     .width('100%')
     .layoutWeight(1)
-    .padding({ left: 16, right: 16, top: 8 })
+    .padding({ top: 8 })
+    // 列表比顶部筛选栏向内多收一点（与历史记录页观感一致）
+    .margin({ left: PixState.PageMarginValue + 4, right: PixState.PageMarginValue + 4 })
     .contentEndOffset(PixState.bottomRectHeight + (PixState.widthBp == 2 ? 56 : 0) || 16)
     // 左滑手势
     .gesture(
@@ -215,28 +211,264 @@ struct DownloadManager {
       }
       .width('100%')
       .height(56)
-      .padding({ left: 16, right: 16 })
+      .padding({ left: PixState.PageMarginValue, right: PixState.PageMarginValue })
       .backgroundColor($r('sys.color.background_primary'))
       .shadow({ radius: 10, color: '#00000010', offsetY: -2 })
     }
   }
 
+  /** 列表分区：同系列小说折叠成组，其余按单条展示（顺序保持原列表顺序） */
+  private buildSections(): NovelSection[] {
+    const sections: NovelSection[] = [];
+    const seriesMap: Map<number, NovelSection> = new Map();
+    const list = this.dVM.displayList;
+    for (let i = 0; i < list.length; i++) {
+      const record = list[i];
+      if (this.dVM.isNovelRecord(record) && record.series_id > 0) {
+        let section = seriesMap.get(record.series_id);
+        if (!section) {
+          section = new NovelSection();
+          section.isSeries = true;
+          section.seriesId = record.series_id;
+          section.seriesTitle = record.series_title;
+          section.key = `g${record.series_id}`;
+          sections.push(section);
+          seriesMap.set(record.series_id, section);
+        }
+        section.records.push(record);
+      } else {
+        const single = new NovelSection();
+        single.key = `n${record.task_id}`;
+        single.records = [record];
+        sections.push(single);
+      }
+    }
+    return sections;
+  }
+
+  private isSeriesExpanded(section: NovelSection): boolean {
+    return this.expandedSeries.has(section.seriesId);
+  }
+
+  private toggleSeriesExpanded(section: NovelSection): void {
+    toastUtil.animateTo({ duration: 250, curve: Curve.EaseInOut }, () => {
+      if (this.expandedSeries.has(section.seriesId)) {
+        this.expandedSeries.delete(section.seriesId);
+      } else {
+        this.expandedSeries.add(section.seriesId);
+      }
+    });
+  }
+
+  private isSeriesAllSelected(section: NovelSection): boolean {
+    return section.records.every((r: DownloadRecordInfo): boolean => this.dVM.isSelected(r.task_id));
+  }
+
+  /** 编辑模式点头像区复选框：整组全选/取消 */
+  private toggleSeriesSelect(section: NovelSection): void {
+    const selectAll = !this.isSeriesAllSelected(section);
+    section.records.forEach((r: DownloadRecordInfo) => {
+      if (this.dVM.isSelected(r.task_id) !== selectAll) {
+        this.dVM.toggleSelect(r.task_id);
+      }
+    });
+  }
+
+  // 单条记录卡片（小说/插画原样式）
+  @Builder
+  SingleCardBuilder(item: DownloadRecordInfo) {
+    Row() {
+      if (this.dVM.isEditMode) {
+        Checkbox()
+          .select(this.dVM.isSelected(item.task_id))
+          .shape(CheckBoxShape.CIRCLE)
+          .margin({ right: 12 })
+      }
+      if (this.dVM.isNovelRecord(item)) {
+        // 小说记录：仿历史记录小说列表的卡片风格
+        this.NovelCardBuilder(item)
+      } else {
+        Column({ space: 5 }) {
+          Row() {
+            // 左侧：作品信息
+            this.TitleBuilder(item)
+            // 右侧：状态与操作
+            if (!this.dVM.isEditMode) {
+              this.StatusActions(item)
+            }
+          }
+          .width('100%')
+          if (item.status == request.agent.State.RUNNING) {
+            Progress({ value: item.progress, type: ProgressType.Linear })
+          }
+        }
+      }
+    }
+    // 横向 16 与图片行/系列行对齐（右侧图标同一边距线）
+    .padding(this.dVM.isNovelRecord(item)
+      ? { left: 16, right: 16, top: 12, bottom: 12 }
+      : { left: 16, right: 16, top: appSettings.show_thumbnail ? 4 : 16, bottom: appSettings.show_thumbnail ? 4 : 16 })
+    // 编辑模式下小说卡片整卡片着色反馈（与历史记录列表一致）
+    .foregroundColor(this.dVM.isNovelRecord(item) && this.dVM.isEditMode
+      ? this.dVM.isSelected(item.task_id) ? '#33007DFF' : '#22000000'
+      : undefined)
+  }
+
+  // 同系列小说折叠卡片：头部（封面+系列名+话数+箭头）+ 展开的章节列表
+  @Builder
+  SeriesCardBuilder(section: NovelSection) {
+    Column() {
+      // 折叠头
+      Row({ space: 12 }) {
+        // 编辑模式整组复选框（与单条卡片一致放左侧）
+        if (this.dVM.isEditMode) {
+          Checkbox()
+            .select(this.isSeriesAllSelected(section))
+            .shape(CheckBoxShape.CIRCLE)
+        }
+        // 缩略图受「显示图片」开关控制
+        if (appSettings.show_thumbnail && section.records[0].thumbnail) {
+          PixivImageComponent({
+            imageUrl: section.records[0].thumbnail,
+            imageObjectFit: ImageFit.Cover,
+            needClick: false,
+            imageBorder: { radius: 8 }
+          }).width(56).height(76)
+        }
+        Column({ space: 2 }) {
+          this.TypeBadge('系列', '#7B61FF', 2)
+          Text(section.seriesTitle || $r('app.string.unknown_works'))
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.ohos_id_color_text_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(`共 ${section.records.length} 话`)
+            .fontSize(12)
+            .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        if (!this.dVM.isEditMode) {
+          // 整系列合并导出（具体逻辑在 VM 的 exportNovelSeries 中实现）
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.share'))
+              .fontSize(18)
+              .fontColor([$r('sys.color.ohos_id_color_primary')])
+          }
+          .backgroundColor(Color.Transparent)
+          .onClick(() => {
+            this.dVM.exportNovelSeries(section.seriesTitle, section.records)
+          })
+        }
+        SymbolGlyph($r('sys.symbol.chevron_down'))
+          .fontSize(18)
+          .fontColor([$r('sys.color.ohos_id_color_text_tertiary')])
+          .rotate({ angle: this.isSeriesExpanded(section) ? 180 : 0 })
+          .animation({ duration: 250, curve: Curve.EaseInOut })
+      }
+      .width('100%')
+      .onClick(() => {
+        if (this.dVM.isEditMode) {
+          this.toggleSeriesSelect(section)
+        } else {
+          this.toggleSeriesExpanded(section)
+        }
+      })
+
+      // 展开的章节列表
+      if (this.isSeriesExpanded(section)) {
+        Column() {
+          ForEach(section.records, (record: DownloadRecordInfo, idx: number) => {
+            Column() {
+              Row({ space: 10 }) {
+                if (this.dVM.isEditMode) {
+                  Checkbox()
+                    .select(this.dVM.isSelected(record.task_id))
+                    .shape(CheckBoxShape.CIRCLE)
+                }
+                Text(record.title || $r('app.string.unknown_works'))
+                  .fontSize(14)
+                  .fontColor($r('sys.color.ohos_id_color_text_primary'))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                if (!this.dVM.isEditMode) {
+                  this.StatusActions(record)
+                }
+              }
+              .width('100%')
+              .padding({ top: 10, bottom: 10 })
+              // 编辑模式行级着色反馈（与单条卡片/历史记录一致）
+              .foregroundColor(this.dVM.isEditMode
+                ? this.dVM.isSelected(record.task_id) ? '#33007DFF' : '#22000000'
+                : undefined)
+              .onClick(() => {
+                if (this.dVM.isEditMode) {
+                  this.dVM.toggleSelect(record.task_id);
+                } else {
+                  this.openNovel(record.illust_id);
+                }
+              })
+              if (idx < section.records.length - 1) {
+                Divider().color($r('sys.color.comp_divider'))
+              }
+            }
+          }, (record: DownloadRecordInfo) => record.task_id)
+        }
+        .width('100%')
+        .margin({ top: 4 })
+        .transition({
+          type: TransitionType.Insert,
+          opacity: 0,
+          translate: { y: -12 }
+        })
+        .transition({
+          type: TransitionType.Delete,
+          opacity: 0,
+          translate: { y: -12 }
+        })
+      }
+    }
+    .width('100%')
+    // 横向 16 与单条卡片对齐（右侧图标同一边距线）
+    .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+    // 编辑模式整卡着色反馈（与单条卡片/历史记录一致：整组全选高亮、未选整体压暗）
+    .foregroundColor(this.dVM.isEditMode
+      ? this.isSeriesAllSelected(section) ? '#33007DFF' : '#22000000'
+      : undefined)
+    .clip(true)
+  }
+
+  // 类型徽记：小胶囊标签（封面 / 单篇小说 / 系列小说）
+  @Builder TypeBadge(label: string, bgColor: ResourceColor, marginBottom: number = 0) {
+    Text(label)
+      .fontSize(10)
+      .fontColor(Color.White)
+      .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+      .borderRadius(6)
+      .backgroundColor(bgColor)
+      .margin({ bottom: marginBottom })
+  }
+
   // 标题
   @Builder TitleBuilder(item: DownloadRecordInfo) {
     Row({ space: 12 }) {
-      // 条件显示缩略图
+      // 条件显示缩略图（尺寸对齐小说行封面；小说封面记录 Cover 填满，普通插画 Auto 防裁切）
       if (appSettings.show_thumbnail && item.thumbnail) {
         PixivImageComponent({
           imageUrl: item.thumbnail,
-          imageObjectFit: ImageFit.Auto,
+          imageObjectFit: this.dVM.isNovelCoverRecord(item) ? ImageFit.Cover : ImageFit.Auto,
           needClick: false,
           imageBorder: { radius: 8 },
-          imageWidth: 39.5,
-          imageHeight: 79
+          imageWidth: 56,
+          imageHeight: 76
         })
       }
       // 原有标题信息
       Column() {
+        // 小说封面记录：显示「封面」徽记（区别于普通插画下载）
+        if (this.dVM.isNovelCoverRecord(item)) {
+          this.TypeBadge('封面', '#E8710A', 4)
+        }
         Text(item.title || $r('app.string.unknown_works'))
           .fontSize(16)
           .fontWeight(FontWeight.Medium)
@@ -334,15 +566,18 @@ struct DownloadManager {
   @Builder NovelCardBuilder(item: DownloadRecordInfo) {
     Column() {
       Row({ space: 12 }) {
-        // 左侧封面（小说封面一般竖版 2:3 比例）
-        PixivImageComponent({
-          imageUrl: item.thumbnail,
-          imageObjectFit: ImageFit.Cover,
-          needClick: false,
-          imageBorder: { radius: 8 }
-        }).width(56).height(76)
+        // 左侧封面（小说封面一般竖版 2:3 比例），受「显示图片」开关控制
+        if (appSettings.show_thumbnail && item.thumbnail) {
+          PixivImageComponent({
+            imageUrl: item.thumbnail,
+            imageObjectFit: ImageFit.Cover,
+            needClick: false,
+            imageBorder: { radius: 8 }
+          }).width(56).height(76)
+        }
         // 右侧信息
         Column({ space: 4 }) {
+          this.TypeBadge('单篇', '#0A59F7', 2)
           Text(item.title || $r('app.string.unknown_works'))
             .fontSize(15)
             .fontColor($r('sys.color.ohos_id_color_text_primary'))

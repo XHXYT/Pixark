@@ -114,8 +114,10 @@ export class AppSettings {
   @Trace follow_after_collecting: boolean = false
   @Trace download_after_collecting: boolean = false
   @Trace collecting_when_download: boolean = false
-  /** 小说下载时导出格式（导出选项）：'none' 不导出 / 'txt' 纯文本 / 'epub' 含插图封面 */
-  @Trace novel_export_format: string = 'none'
+  /** 小说导出格式：'txt' 纯文本 / 'epub' 含插图封面 */
+  @Trace novel_export_format: string = 'txt'
+  /** 小说下载完成后自动导出（格式跟随 novel_export_format） */
+  @Trace novel_auto_export: boolean = false
   @Trace swiper_browsing: boolean = true
   @Trace show_thumbnail: boolean = false
   @Trace novel_mode: boolean = false
@@ -153,6 +155,7 @@ export class AppSettings {
     this.image_detail_quality = (json["image_detail_quality"] as string) ?? this.image_detail_quality;
     this.image_view_quality = (json["image_view_quality"] as string) ?? this.image_view_quality;
     this.rank_modes = (json["rank_modes"] as string[]) ?? this.rank_modes;
+    this.novel_rank_modes = (json["novel_rank_modes"] as string[]) ?? this.novel_rank_modes;
     this.file_name = (json["file_name"] as string) ?? this.file_name;
     this.share_text = (json["share_text"] as string) ?? this.share_text;
     this.show_ai_sign = (json["show_ai_sign"] as boolean) ?? this.show_ai_sign;
@@ -163,9 +166,16 @@ export class AppSettings {
     this.download_after_collecting = (json["download_after_collecting"] as boolean) ?? this.download_after_collecting;
     this.collecting_when_download = (json["collecting_when_download"] as boolean) ?? this.collecting_when_download;
     this.novel_export_format = (json["novel_export_format"] as string) ?? this.novel_export_format;
-    // 旧版布尔开关迁移：曾开启"下载后导出 TXT"的用户保持 TXT 导出
-    if (json["novel_export_format"] === undefined && json["novel_export_on_download"] === true) {
+    // 旧版 'none'（不导出）已下线：格式回退 TXT，是否自动导出由独立开关承担
+    if (this.novel_export_format === 'none') {
       this.novel_export_format = 'txt';
+    }
+    if (json["novel_auto_export"] !== undefined) {
+      this.novel_auto_export = (json["novel_auto_export"] as boolean) ?? this.novel_auto_export;
+    } else if (json["novel_export_format"] === 'txt' || json["novel_export_format"] === 'epub'
+      || json["novel_export_on_download"] === true) {
+      // 旧版语义迁移：曾配置下载导出格式（非"不导出"）或开启"下载后导出" → 自动导出保持开启
+      this.novel_auto_export = true;
     }
     this.swiper_browsing = (json["swiper_browsing"] as boolean) ?? this.swiper_browsing;
     this.show_thumbnail = (json["show_thumbnail"] as boolean) ?? this.show_thumbnail;
@@ -211,7 +221,7 @@ export class AppSettings {
     this.save();
   }
 
-  @Monitor('swiper_browsing', 'show_thumbnail', 'rank_modes', 'novel_mode', 'show_illust_title', 'image_cache_limit_mb', 'use_saucenao_webview', 'image_search_source', 'mute_enabled')
+  @Monitor('swiper_browsing', 'show_thumbnail', 'rank_modes', 'novel_rank_modes', 'novel_mode', 'show_illust_title', 'image_cache_limit_mb', 'use_saucenao_webview', 'image_search_source', 'mute_enabled')
   public async save(): Promise<void> {
     try {
       const data: Record<string, Object> = {
@@ -220,6 +230,7 @@ export class AppSettings {
         "image_detail_quality": this.image_detail_quality,
         "image_view_quality": this.image_view_quality,
         "rank_modes": this.rank_modes,
+        "novel_rank_modes": this.novel_rank_modes,
         "file_name": this.file_name,
         "share_text": this.share_text,
         "show_ai_sign": this.show_ai_sign,
@@ -230,6 +241,7 @@ export class AppSettings {
         "download_after_collecting": this.download_after_collecting,
         "collecting_when_download": this.collecting_when_download,
         "novel_export_format": this.novel_export_format,
+        "novel_auto_export": this.novel_auto_export,
         "swiper_browsing": this.swiper_browsing,
         "show_thumbnail": this.show_thumbnail,
         "novel_mode": this.novel_mode,
@@ -375,6 +387,7 @@ export class AppSettings {
       this.image_detail_quality = 'large';
       this.image_view_quality = 'original';
       this.rank_modes = []
+      this.novel_rank_modes = []
       this.file_name = FunctionConstants.DEFAULT_SAVE_FORMAT;
       this.share_text = FunctionConstants.DEFAULT_SHARE_FORMAT;
       this.show_ai_sign = true;
@@ -384,7 +397,8 @@ export class AppSettings {
       this.follow_after_collecting = false;
       this.download_after_collecting = false;
       this.collecting_when_download = false;
-      this.novel_export_format = 'none';
+      this.novel_export_format = 'txt';
+      this.novel_auto_export = false;
       this.swiper_browsing = true;
       this.show_thumbnail = false;
       this.novel_mode = false

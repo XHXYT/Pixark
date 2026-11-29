@@ -18,6 +18,7 @@ import { encodeAnimatedGif } from "../common/utils/GifEncoder";
 import { _PixState } from "../entryability/AppState";
 import { downloadNotifier } from "../common/utils/DownloadNotifier";
 import { NovelDetailViewModel } from "./NovelDetailViewModel";
+import { EpubBook, EpubFragments, buildEpubBytes } from "../services/EpubWriter";
 
 const logger = createLogger('DownloadsViewModel')
 
@@ -29,6 +30,19 @@ const NOVEL_TASK_PREFIX = 'novel-';
 const DIRECT_CHUNK_SIZE = 1024 * 1024;
 /** 直连下载分段并发数：限速按连接计，10 连接聚合实测数百 KB/s（停滞靠 30s 看门狗换线） */
 const DIRECT_CHUNK_CONCURRENCY = 10;
+
+/** 系列章节排序装饰（create_date + 原下标稳定排序） */
+class SeriesChapterSortItem {
+  record: DownloadRecordInfo;
+  dateMs: number = 0;
+  idx: number = 0;
+
+  constructor(record: DownloadRecordInfo, dateMs: number, idx: number) {
+    this.record = record;
+    this.dateMs = dateMs;
+    this.idx = idx;
+  }
+}
 
 /** addIllustBatchTask 结果：added 新增任务数，skipped 查重跳过的页数 */
 export class IllustBatchResult {
@@ -89,10 +103,10 @@ export class DownloadsViewModel {
       [request.agent.State.COMPLETED], // 2: 已完成
       [request.agent.State.STOPPED, request.agent.State.FAILED] // 3: 失败
     ];
-    // 模式过滤：小说模式只显示小说记录，插画模式只显示插画/图片记录（novel_mode 为 @Trace，切换模式自动刷新）
+    // 模式过滤：小说模式显示小说记录+小说封面图记录，插画模式只显示插画/图片记录（novel_mode 为 @Trace，切换模式自动刷新）
     const modeFiltered = appSettings.novel_mode
-      ? this.tasks.filter(d => this.isNovelRecord(d))
-      : this.tasks.filter(d => !this.isNovelRecord(d));
+      ? this.tasks.filter(d => this.isNovelRecord(d) || this.isNovelCoverRecord(d))
+      : this.tasks.filter(d => !this.isNovelRecord(d) && !this.isNovelCoverRecord(d));
     const targetStatus = statusList[this.currentPage] ?? null;
     return targetStatus
       ? modeFiltered.filter(d => targetStatus.includes(d.status))
@@ -102,8 +116,8 @@ export class DownloadsViewModel {
   /** 当前模式下可见的任务（批量操作范围与列表一致） */
   private get modeVisibleTasks(): DownloadRecordInfo[] {
     return appSettings.novel_mode
-      ? this.tasks.filter(d => this.isNovelRecord(d))
-      : this.tasks.filter(d => !this.isNovelRecord(d));
+      ? this.tasks.filter(d => this.isNovelRecord(d) || this.isNovelCoverRecord(d))
+      : this.tasks.filter(d => !this.isNovelRecord(d) && !this.isNovelCoverRecord(d));
   }
 
   /** 切换编辑模式 */
@@ -139,6 +153,11 @@ export class DownloadsViewModel {
   /** 是否为小说类型记录（旧数据 work_type 为空按 illust 处理） */
   isNovelRecord(record: DownloadRecordInfo): boolean {
     return record.work_type === 'novel' || this.isNovelTaskId(record.task_id);
+  }
+
+  /** 是否为小说封面图记录（illust_id 列存 novel_id，点击跳小说详情而非插画详情） */
+  isNovelCoverRecord(record: DownloadRecordInfo): boolean {
+    return record.work_type === 'novel_cover';
   }
 
   /** 判断记录的下载 URL 当前是否处于直连模式（compat/ech 且域名在直连管理范围内） */
@@ -373,6 +392,8 @@ export class DownloadsViewModel {
     const db = getDownloadRecordTable(this.context);
     // 从数据库获取记录（普通对象数组）
     let dbRecords = await db.queryAllDesc();
+    // 旧版本下载的小说记录无系列归属：从 novel_cache 详情缓存离线回填（下载过的小说必有该缓存）
+    await this.backfillLegacySeries(dbRecords);
     const stateTypes = [
       request.agent.State.RUNNING,
       request.agent.State.FAILED,
@@ -431,6 +452,8 @@ export class DownloadsViewModel {
         record.progress = rawRecord.progress || 0;
         record.savedToGallery = rawRecord.savedToGallery ?? false;
         record.work_type = rawRecord.work_type ?? 'illust';
+        record.series_id = rawRecord.series_id ?? 0;
+        record.series_title = rawRecord.series_title ?? '';
         record.create_time = rawRecord.create_time;
         // C. 同步系统任务的状态
         const sysTask = sysTaskMap.get(record.task_id);
@@ -482,6 +505,44 @@ export class DownloadsViewModel {
     }
     // 拉起轮询兜底：this.tasks 的 @Trace 变化会自动经 @Computed 传导到 UI
     this.startLiveSync();
+  }
+
+  /** 旧版本小说记录无系列归属：从 novel_cache/{id}.json 详情缓存离线回填（失败静默跳过，不发起网络请求） */
+  private async backfillLegacySeries(records: DownloadRecordInfo[]): Promise<void> {
+    if (!this.context) return;
+    const db = getDownloadRecordTable(this.context);
+    const dir = `${this.context.filesDir}/novel_cache`;
+    for (const record of records) {
+      if (!this.isNovelRecord(record) || record.series_id > 0) {
+        continue;
+      }
+      const path = `${dir}/${record.illust_id}.json`;
+      try {
+        if (!fs.accessSync(path)) continue;
+        const stat = fs.statSync(path);
+        if (stat.size <= 0) continue;
+        const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
+        let raw = '';
+        try {
+          const buf = new ArrayBuffer(stat.size);
+          fs.readSync(file.fd, buf);
+          raw = util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(buf));
+        } finally {
+          try { fs.closeSync(file); } catch (e) { /* ignore */ }
+        }
+        if (!raw.trim()) continue;
+        const info = JSON.parse(raw) as PixivNovel;
+        const seriesId = info.series?.id ?? 0;
+        if (seriesId > 0) {
+          record.series_id = seriesId;
+          record.series_title = info.series?.title ?? '';
+          await db.update(record);
+          logger.info(`backfill novel series: novel=${record.illust_id} series=${seriesId}`);
+        }
+      } catch (e) {
+        logger.warn(`backfill novel series failed: novel=${record.illust_id}`);
+      }
+    }
   }
 
   /** 检查沙箱文件是否真实存在 */
@@ -821,6 +882,9 @@ export class DownloadsViewModel {
     record.status = request.agent.State.COMPLETED;
     record.progress = 100;
     record.work_type = 'novel';
+    // 系列归属（同系列小说在下载管理中折叠展示）
+    record.series_id = novelInfo.series?.id ?? 0;
+    record.series_title = novelInfo.series?.title ?? '';
     record.create_time = Date.now();
     await db.insert(record);
     this.tasks.unshift(record);
@@ -828,12 +892,11 @@ export class DownloadsViewModel {
     return true;
   }
 
-  /** 导出小说缓存 TXT：读取 novel_cache 正文，过滤 pixiv 标签行后经文档选择器写出 */
-  async exportNovelRecord(record: DownloadRecordInfo): Promise<void> {
+  /** 读取小说缓存正文并过滤 pixiv 标签行；路径无效/读取失败/正文为空返回 '' */
+  private readNovelFilteredText(record: DownloadRecordInfo): string {
     const path = record.filePath;
     if (!path || !this.isFileInSandbox(path)) {
-      toastUtil.showToast({ message: $r('app.string.novel_text_load_failed') });
-      return;
+      return '';
     }
     try {
       const stat = fs.statSync(path);
@@ -850,11 +913,21 @@ export class DownloadsViewModel {
         .filter((line: string): boolean => line.length > 0 && !line.startsWith('[chapter:')
           && !line.startsWith('[newpage]') && !line.startsWith('[pixivimage:')
           && !line.startsWith('[pixivembed:') && !line.startsWith('[jump:'));
-      const text = lines.join('\n\n');
-      if (!text) {
-        toastUtil.showToast({ message: $r('app.string.novel_text_load_failed') });
-        return;
-      }
+      return lines.join('\n\n');
+    } catch (e) {
+      logger.error(`read novel cache failed: ${JSON.stringify(e)}`);
+      return '';
+    }
+  }
+
+  /** 导出小说缓存 TXT：读取 novel_cache 正文，过滤 pixiv 标签行后经文档选择器写出 */
+  async exportNovelRecord(record: DownloadRecordInfo): Promise<void> {
+    const text = this.readNovelFilteredText(record);
+    if (!text) {
+      toastUtil.showToast({ message: $r('app.string.novel_text_load_failed') });
+      return;
+    }
+    try {
       const fileName = `${(record.title || 'novel').replace(/[\\/:*?"<>|]/g, '_').trim() || 'novel'}.txt`;
       const saveOptions = new picker.DocumentSaveOptions();
       saveOptions.newFileNames = [fileName];
@@ -921,11 +994,187 @@ export class DownloadsViewModel {
     }
   }
 
+  /** 读取小说详情缓存 create_date（系列章节排序用）；无缓存/解析失败回退 0 */
+  private readNovelCreateDateMs(novelId: number): number {
+    try {
+      const path = `${_PixState.Context.filesDir}/novel_cache/${novelId}.json`;
+      if (!fs.accessSync(path)) {
+        return 0;
+      }
+      const stat = fs.statSync(path);
+      const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
+      try {
+        const buf = new ArrayBuffer(stat.size);
+        fs.readSync(file.fd, buf);
+        const raw = util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(buf));
+        const info: PixivNovel = JSON.parse(raw) as PixivNovel;
+        const ms: number = Date.parse(info.create_date);
+        return Number.isNaN(ms) ? 0 : ms;
+      } finally {
+        try { fs.closeSync(file); } catch (e) { /* ignore */ }
+      }
+    } catch (e) {
+      logger.warn(`read novel create_date failed: ${novelId}`);
+      return 0;
+    }
+  }
+
+  /** 系列章节排序：详情缓存 create_date 升序（缓存缺失回退 0，保持原相对顺序） */
+  private sortSeriesChapters(records: DownloadRecordInfo[]): DownloadRecordInfo[] {
+    const items: SeriesChapterSortItem[] = [];
+    for (let i: number = 0; i < records.length; i++) {
+      items.push(new SeriesChapterSortItem(records[i], this.readNovelCreateDateMs(records[i].illust_id), i));
+    }
+    items.sort((a: SeriesChapterSortItem, b: SeriesChapterSortItem): number => {
+      if (a.dateMs !== b.dateMs) {
+        return a.dateMs - b.dateMs;
+      }
+      return a.idx - b.idx;
+    });
+    const sorted: DownloadRecordInfo[] = [];
+    for (const item of items) {
+      sorted.push(item.record);
+    }
+    return sorted;
+  }
+
+  /** 整系列合并导出（下载管理同系列折叠组头部按钮触发；records 为该系列全部已下载章节记录） */
+  async exportNovelSeries(seriesTitle: string, records: DownloadRecordInfo[]): Promise<void> {
+    const chapters: DownloadRecordInfo[] =
+      records.filter((record: DownloadRecordInfo): boolean => this.isNovelRecord(record));
+    if (chapters.length === 0) {
+      return;
+    }
+    logger.info(`exportNovelSeries: ${seriesTitle}, ${chapters.length} chapters`);
+    if (appSettings.novel_export_format === 'epub') {
+      await this.exportNovelSeriesEpub(seriesTitle, chapters);
+    } else {
+      await this.exportNovelSeriesTxt(seriesTitle, chapters);
+    }
+  }
+
+  /** 系列合并导出 TXT：按 create_date 升序逐章拼接（章题 = 各话标题）后经文档选择器写出 */
+  private async exportNovelSeriesTxt(seriesTitle: string, records: DownloadRecordInfo[]): Promise<void> {
+    const sorted: DownloadRecordInfo[] = this.sortSeriesChapters(records);
+    const parts: string[] = [];
+    for (const record of sorted) {
+      const text: string = this.readNovelFilteredText(record);
+      if (text === '') {
+        logger.warn(`series txt chapter empty: ${record.illust_id}`);
+        continue;
+      }
+      const title: string = (record.title || '').trim();
+      parts.push(title !== '' ? `${title}\n\n${text}` : text);
+    }
+    if (parts.length === 0) {
+      toastUtil.showToast({ message: $r('app.string.novel_text_load_failed') });
+      return;
+    }
+    const merged: string = parts.join('\n\n\n');
+    const baseName: string = (seriesTitle || 'novel_series').replace(/[\\/:*?"<>|]/g, '_').trim() || 'novel_series';
+    try {
+      const saveOptions = new picker.DocumentSaveOptions();
+      saveOptions.newFileNames = [`${baseName}.txt`];
+      const documentViewPicker = new picker.DocumentViewPicker();
+      const uris: Array<string> = await documentViewPicker.save(saveOptions);
+      if (!uris || uris.length === 0) {
+        return;
+      }
+      const out = fs.openSync(uris[0], fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+      try {
+        fs.writeSync(out.fd, merged);
+        fs.fsyncSync(out.fd);
+      } finally {
+        try { fs.closeSync(out); } catch (e) { /* ignore */ }
+      }
+      toastUtil.showToast({ message: $r('app.string.save_txt_success') });
+    } catch (e) {
+      logger.error(`export novel series txt failed: ${JSON.stringify(e)}`);
+      toastUtil.showToast({ message: $r('app.string.save_txt_failed') });
+    }
+  }
+
+  /** 系列合并导出 EPUB：逐章临时 VM 组装片段（缓存优先，缺失回退在线），资源/章节路径加前缀防冲突，合并为单本 EPUB 3.0 */
+  private async exportNovelSeriesEpub(seriesTitle: string, records: DownloadRecordInfo[]): Promise<void> {
+    toastUtil.showToast({ message: $r('app.string.save_epub_building') });
+    const sorted: DownloadRecordInfo[] = this.sortSeriesChapters(records);
+    const book: EpubBook = new EpubBook();
+    book.title = seriesTitle;
+    book.language = 'ja';
+    const firstRecord: DownloadRecordInfo = sorted[0];
+    book.identifier = `pixiv-novel-series-${firstRecord.series_id || firstRecord.illust_id}`;
+    let author: string = '';
+    let okCount: number = 0;
+    for (let i: number = 0; i < sorted.length; i++) {
+      const record: DownloadRecordInfo = sorted[i];
+      const vm: NovelDetailViewModel = new NovelDetailViewModel(record.illust_id);
+      try {
+        // 已下载章节缓存必齐：纯缓存装载最快；缺失才回退在线刷新（与单本导出一致）
+        const cacheOk: boolean = await vm.loadFromCacheOnly();
+        if (!cacheOk) {
+          try {
+            await vm.fetchDetail();
+            await vm.fetchNovelContent();
+          } catch (e) {
+            logger.warn(`series epub chapter load failed: ${JSON.stringify(e)}`);
+          }
+        }
+        const prefix: string = `n${String(i + 1).padStart(3, '0')}_`;
+        const frag: EpubFragments | null = await vm.buildEpubFragments(prefix);
+        if (frag === null) {
+          logger.warn(`series epub chapter skip: ${record.illust_id}`);
+          continue;
+        }
+        if (okCount === 0) {
+          author = frag.author;
+          book.cover = frag.cover;
+        }
+        for (const ch of frag.chapters) {
+          book.chapters.push(ch);
+        }
+        for (const img of frag.images) {
+          book.images.push(img);
+        }
+        okCount++;
+      } finally {
+        // 临时 VM：注销资产目录注册
+        vm.dispose();
+      }
+    }
+    if (okCount === 0) {
+      toastUtil.showToast({ message: $r('app.string.novel_text_load_failed') });
+      return;
+    }
+    book.author = author;
+    const bytes: Uint8Array = buildEpubBytes(book);
+    const baseName: string = (seriesTitle || 'novel_series').replace(/[\\/:*?"<>|]/g, '_').trim() || 'novel_series';
+    const saveOptions = new picker.DocumentSaveOptions();
+    saveOptions.newFileNames = [`${baseName}.epub`];
+    const documentViewPicker = new picker.DocumentViewPicker();
+    const uris: Array<string> = await documentViewPicker.save(saveOptions);
+    if (!uris || uris.length === 0) {
+      return;
+    }
+    try {
+      const out = fs.openSync(uris[0], fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+      try {
+        fs.writeSync(out.fd, bytes.buffer);
+        fs.fsyncSync(out.fd);
+      } finally {
+        try { fs.closeSync(out); } catch (e) { /* ignore */ }
+      }
+      toastUtil.showToast({ message: $r('app.string.save_epub_success') });
+    } catch (e) {
+      logger.error(`export novel series epub failed: ${JSON.stringify(e)}`);
+      toastUtil.showToast({ message: $r('app.string.save_epub_failed') });
+    }
+  }
+
   /**
    * 添加 Pixiv 图片下载任务
    * 基于数据库 + (illust_id + page) 查重, 兼容无page数据查重逻辑
    */
-  async addTask(context: common.Context, illustInfo: PixivIllust, url: string) {
+  async addTask(context: common.Context, illustInfo: PixivIllust, url: string, workType: string = 'illust') {
     if (!this.context) this.context = context;
     const db = getDownloadRecordTable(this.context);
 
@@ -939,6 +1188,10 @@ export class DownloadsViewModel {
     const existingRecord = records.find(record => {
       // 小说记录的 illust_id 列存 novel_id（命名空间独立），不参与插画查重
       if (this.isNovelRecord(record)) {
+        return false;
+      }
+      // 小说封面记录同样存 novel_id，也不参与插画查重（防 novel_id 与 illust_id 撞号误拦截）
+      if (this.isNovelCoverRecord(record)) {
         return false;
       }
       // 情况 A: 完全匹配 (page 一致)
@@ -993,7 +1246,7 @@ export class DownloadsViewModel {
     }
 
     // 无重复或用户选择重新下载，执行下载
-    await this._createDownloadTask(context, illustInfo, url, pageIndex);
+    await this._createDownloadTask(context, illustInfo, url, pageIndex, false, workType);
   }
 
   /**
@@ -1010,6 +1263,8 @@ export class DownloadsViewModel {
     const existingPages = new Set<number>();
     for (const record of records) {
       if (this.isNovelRecord(record)) continue;
+      // 小说封面记录 illust_id 存 novel_id，不算作插画已下载页（防撞号误跳页）
+      if (this.isNovelCoverRecord(record)) continue;
       if (record.page === null || record.page === undefined) {
         existingPages.add(-1);
       } else {
@@ -1371,7 +1626,7 @@ export class DownloadsViewModel {
    * 执行实际的下载任务创建逻辑
    * 混合路由：直连域名（网络模式非标准）走应用内下载，其余走 request.agent 系统下载
    */
-  private async _createDownloadTask(context: common.Context, illustInfo: PixivIllust, rawUrl: string, pageIndex: number, silent: boolean = false) {
+  private async _createDownloadTask(context: common.Context, illustInfo: PixivIllust, rawUrl: string, pageIndex: number, silent: boolean = false, workType: string = 'illust') {
     if (!this.downloadDir) await this.initDownLoad(context);
     const db = getDownloadRecordTable(context);
     // 配置了自定义图床源时改写 URL（request.agent 走系统网络，镜像图床不受 SNI 阻断影响）
@@ -1384,7 +1639,7 @@ export class DownloadsViewModel {
 
     try {
       if (this.shouldUseDirect(url)) {
-        await this._createDirectTask(db, illustInfo, url, pageIndex, filePath, silent);
+        await this._createDirectTask(db, illustInfo, url, pageIndex, filePath, silent, workType);
         return;
       }
 
@@ -1393,6 +1648,7 @@ export class DownloadsViewModel {
       const record = new DownloadRecordInfo();
       record.task_id = task.tid;
       record.illust_id = illustInfo.id;
+      record.work_type = workType;
       record.page = pageIndex; // 保存分P索引到数据库，下次启动才能正确查重
       record.title = illustInfo.title;
       record.artistName = illustInfo.user?.name;
@@ -1430,11 +1686,13 @@ export class DownloadsViewModel {
     url: string,
     pageIndex: number,
     filePath: string,
-    silent: boolean = false
+    silent: boolean = false,
+    workType: string = 'illust'
   ) {
     const record = new DownloadRecordInfo();
     record.task_id = `${DIRECT_TASK_PREFIX}${Date.now()}-${Math.floor(Math.random() * 100000)}`;
     record.illust_id = illustInfo.id;
+    record.work_type = workType;
     record.page = pageIndex;
     record.title = illustInfo.title;
     record.artistName = illustInfo.user?.name;

@@ -1598,16 +1598,16 @@
       "value": "已加入下载管理"
     },
     {
-      "name": "novel_export_on_download",
-      "value": "导出选项"
+      "name": "novel_export_format",
+      "value": "小说导出格式"
     },
     {
-      "name": "novel_export_on_download_sub",
+      "name": "novel_auto_export",
+      "value": "小说下载自动导出"
+    },
+    {
+      "name": "novel_auto_export_sub",
       "value": "下载小说时同时导出所选格式"
-    },
-    {
-      "name": "novel_export_none",
-      "value": "不导出"
     },
     {
       "name": "novel_export_txt",
