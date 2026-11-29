@@ -142,27 +142,32 @@ async function readRequestBody(stream: webview.WebHttpBodyStream | null): Promis
   if (!stream) {
     return undefined;
   }
-  await stream.initialize();
-  const chunks: ArrayBuffer[] = [];
-  let total = 0;
-  while (!stream.isEof()) {
-    const chunk = await stream.read(BODY_CHUNK_SIZE);
-    if (chunk.byteLength === 0) {
-      break;
+  try {
+    await stream.initialize();
+    const chunks: ArrayBuffer[] = [];
+    let total = 0;
+    while (!stream.isEof()) {
+      const chunk = await stream.read(BODY_CHUNK_SIZE);
+      if (chunk.byteLength === 0) {
+        break;
+      }
+      chunks.push(chunk);
+      total += chunk.byteLength;
     }
-    chunks.push(chunk);
-    total += chunk.byteLength;
+    if (total === 0) {
+      return undefined;
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(new Uint8Array(chunk), offset);
+      offset += chunk.byteLength;
+    }
+    return merged.buffer;
+  } catch (e) {
+    logger.error(`readRequestBody failed: ${JSON.stringify(e)}`);
+    throw e;
   }
-  if (total === 0) {
-    return undefined;
-  }
-  const merged = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(new Uint8Array(chunk), offset);
-    offset += chunk.byteLength;
-  }
-  return merged.buffer;
 }
 
 /**
@@ -304,6 +309,11 @@ export function installWebSchemeHandler(controller: webview.WebviewController): 
     forwardToDirect(request, resourceHandler);
     return true;
   });
-  controller.setWebSchemeHandler('https', handler);
+  try {
+    controller.setWebSchemeHandler('https', handler);
+  } catch (e) {
+    logger.error(`setWebSchemeHandler failed: ${JSON.stringify(e)}`);
+    throw e;
+  }
   logger.info('web scheme handler installed (https -> direct pipeline)');
 }

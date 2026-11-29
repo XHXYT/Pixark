@@ -1,4 +1,4 @@
-import { Context } from '@kit.AbilityKit';
+import { common } from '@kit.AbilityKit';
 import NovelHistoryInfo from '../../../entity/NovelHistoryInfo';
 import AutoTable from '../AutoTable';
 import { Table } from '../decorator/Decorators';
@@ -6,7 +6,7 @@ import { Table } from '../decorator/Decorators';
 
 @Table({ db: 'pixiv_manager', name: 'novel_history' })
 export class NovelHistoryTable extends AutoTable<NovelHistoryInfo> {
-  constructor(context: Context) {
+  constructor(context: common.Context) {
     super(context, 'pixiv_manager', 'novel_history');
   }
 
@@ -39,6 +39,8 @@ export class NovelHistoryTable extends AutoTable<NovelHistoryInfo> {
       info.accessTime = new Date().getTime(); // 刷新浏览时间
       // 保留已保存的阅读进度（构造函数不携带进度，防止被重置为 0）
       info.readProgress = existingList[0].readProgress;
+      // 保留分页模式精确阅读位置（同上，防止被重置）
+      info.readingPosition = existingList[0].readingPosition ?? '';
       await this.update(info);
     } else {
       // 不存在：直接插入
@@ -65,6 +67,27 @@ export class NovelHistoryTable extends AutoTable<NovelHistoryInfo> {
     const predicates = this.getPredicates().equalTo('novel_id', novelId);
     const list = await this.query(predicates);
     return list.length > 0 ? (list[0].readProgress ?? 0) : 0;
+  }
+
+  /**
+   * 仅更新分页模式精确阅读位置（domPos 格式 'p2:段下标:段内字符'），不刷新 access_time
+   */
+  async updateReadingPosition(novelId: number, position: string): Promise<void> {
+    const predicates = this.getPredicates().equalTo('novel_id', novelId);
+    const existingList = await this.query(predicates);
+    if (existingList.length === 0) return;
+    const info = existingList[0];
+    info.readingPosition = position;
+    await this.update(info);
+  }
+
+  /**
+   * 查询指定小说的精确阅读位置（无记录时返回空串）
+   */
+  async queryReadingPosition(novelId: number): Promise<string> {
+    const predicates = this.getPredicates().equalTo('novel_id', novelId);
+    const list = await this.query(predicates);
+    return list.length > 0 ? (list[0].readingPosition ?? '') : '';
   }
 
   /**

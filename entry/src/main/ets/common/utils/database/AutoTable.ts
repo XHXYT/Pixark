@@ -3,13 +3,13 @@ import { ValuesBucket } from './AbsTable';
 import rdb from '@ohos.data.relationalStore';
 import 'reflect-metadata';
 import ColumnInfo from './ColumnInfo';
-import { Context } from '@kit.AbilityKit';
+import { common } from '@kit.AbilityKit';
 import { createLogger } from '../Logger';
 
 const logger = createLogger('AutoTable');
 
 export default abstract class AutoTable<T> extends AbsTable<T> {
-  constructor(context: Context, dbName: string, tableName: string) {
+  constructor(context: common.Context, dbName: string, tableName: string) {
     super(dbName, tableName, context);
     logger.debug(`${this.constructor.name}, constructor dbName=${dbName} tableName=${tableName}`);
 
@@ -95,14 +95,19 @@ export default abstract class AutoTable<T> extends AbsTable<T> {
 
   // 重写初始化方法：建表后自动执行迁移
   protected async init(db: rdb.RdbStore): Promise<void> {
-    // 先尝试创建表（如果表不存在则创建）
-    await db.executeSql(this.getCreateTableSql());
-    const createSql = this.getCreateTableSql();
-    logger.info(`[DB_INIT] 准备建表 SQL: ${createSql}`);
-    await db.executeSql(createSql);
-    // 自动迁移（如果表已存在，对比并新增缺失的列）
-    logger.info(`[DB_INIT] 建表成功，准备检查迁移...`);
-    await this.autoMigrate(db);
+    try {
+      // 先尝试创建表（如果表不存在则创建）
+      await db.executeSql(this.getCreateTableSql());
+      const createSql = this.getCreateTableSql();
+      logger.info(`[DB_INIT] 准备建表 SQL: ${createSql}`);
+      await db.executeSql(createSql);
+      // 自动迁移（如果表已存在，对比并新增缺失的列）
+      logger.info(`[DB_INIT] 建表成功，准备检查迁移...`);
+      await this.autoMigrate(db);
+    } catch (e) {
+      logger.error(`[DB_INIT] init failed: ${JSON.stringify(e)}`);
+      throw e;
+    }
   }
 
   /**
@@ -144,19 +149,24 @@ export default abstract class AutoTable<T> extends AbsTable<T> {
    * 查询数据库中当前表已存在的列名
    */
   private async getExistingColumns(db: rdb.RdbStore): Promise<string[]> {
-    const resultSet = await db.querySql(`PRAGMA table_info('${this.tableName}')`);
-    const columns: string[] = [];
+    try {
+      const resultSet = await db.querySql(`PRAGMA table_info('${this.tableName}')`);
+      const columns: string[] = [];
 
-    if (resultSet.goToFirstRow()) {
-      do {
-        // PRAGMA table_info 返回的列中，索引为 1 的是列名
-        const colName = resultSet.getString(1);
-        columns.push(colName);
-      } while (resultSet.goToNextRow());
+      if (resultSet.goToFirstRow()) {
+        do {
+          // PRAGMA table_info 返回的列中，索引为 1 的是列名
+          const colName = resultSet.getString(1);
+          columns.push(colName);
+        } while (resultSet.goToNextRow());
+      }
+
+      resultSet.close();
+      return columns;
+    } catch (e) {
+      logger.error(`getExistingColumns failed: ${JSON.stringify(e)}`);
+      throw e;
     }
-
-    resultSet.close();
-    return columns;
   }
 
   // 绑定数据

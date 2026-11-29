@@ -76,6 +76,41 @@ class ImageCacheService {
     }
   }
 
+  /**
+   * 内存缓存同步探测（不触发磁盘/网络加载，未命中返回 null）：
+   * 分页翻页组件重建时首帧直出已缓存图片，消除占位图闪一下。
+   */
+  peek(url: string, targetWidthPx: number): CachedImage | null {
+    const key = `${url}@${Math.round(targetWidthPx)}`;
+    const cached = this.memCache.get(key);
+    if (cached !== undefined) {
+      // LRU touch：移到队尾
+      this.memCache.delete(key);
+      this.memCache.set(key, cached);
+      return cached;
+    }
+    return null;
+  }
+
+  /**
+   * 原始字节级访问（不解码）：磁盘命中直接返回，未命中拉取并写盘后返回，失败返回 null。
+   * EPUB 导出 / 小说下载预取等字节消费方使用；写盘走统一 LRU 限额管理。
+   */
+  async fetchBytesCached(url: string): Promise<ArrayBuffer | null> {
+    const disk = await this.readDisk(url);
+    if (disk !== null) {
+      return disk;
+    }
+    try {
+      const bytes = await pixiv.fetchBytes(url);
+      await this.writeDisk(url, bytes);
+      return bytes;
+    } catch (e) {
+      logger.warn(`fetchBytesCached failed: ${url}`);
+      return null;
+    }
+  }
+
   private async doLoad(url: string, targetWidthPx: number, key: string): Promise<CachedImage> {
     // 1. 磁盘命中：直接解码；解码失败（缓存损坏）则删除文件走网络
     const disk = await this.readDisk(url);
@@ -156,6 +191,26 @@ class ImageCacheService {
 
   private async readDisk(url: string): Promise<ArrayBuffer | null> {
     const path = this.diskPath(url);
+    const buf = await this.readFileAt(path);
+    if (buf !== null) {
+      // LRU touch：刷新 mtime 为当前时间，淘汰时按最久未用排序（SDK 仅有同步 void 形式，单次轻量调用）
+      try {
+        fileIo.utimes(path, Math.floor(Date.now() / 1000));
+      } catch (e) { /* touch 失败不影响命中 */ }
+      return buf;
+    }
+    // 下载小说资产目录回退（离线显示/导出命中共用；未注册或文件不存在自然跳过）
+    for (const dir of this.assetDirs) {
+      const assetBuf = await this.readFileAt(`${dir}/${assetFileName(url)}`);
+      if (assetBuf !== null) {
+        return assetBuf;
+      }
+    }
+    return null;
+  }
+
+  /** 读单个文件字节，不存在/失败返回 null */
+  private async readFileAt(path: string): Promise<ArrayBuffer | null> {
     try {
       if (!await fileIo.access(path)) {
         return null;
@@ -165,16 +220,12 @@ class ImageCacheService {
         const stat = await fileIo.stat(file.fd);
         const buf = new ArrayBuffer(stat.size);
         await fileIo.read(file.fd, buf);
-        // LRU touch：刷新 mtime 为当前时间，淘汰时按最久未用排序（SDK 仅有同步 void 形式，单次轻量调用）
-        try {
-          fileIo.utimes(path, Math.floor(Date.now() / 1000));
-        } catch (e) { /* touch 失败不影响命中 */ }
         return buf;
       } finally {
         await fileIo.close(file);
       }
     } catch (e) {
-      logger.warn(`read disk cache failed: ${e}`);
+      logger.warn(`read file failed: ${path}`);
       return null;
     }
   }
@@ -265,6 +316,26 @@ class ImageCacheService {
     await this.evictOverLimit('');
   }
 
+  // ---------- 下载小说资产目录回退（字节随小说持久存放，imgcache 回归纯缓存） ----------
+
+  /** 已注册的小说资产目录（novel_cache/{id}.assets，VM 打开小说时注册） */
+  private readonly assetDirs: Set<string> = new Set<string>();
+
+  /** 注册下载小说资产目录：load/fetchBytesCached 磁盘层回退查找，离线显示/导出命中 */
+  registerAssetDir(dir: string): void {
+    this.assetDirs.add(dir);
+  }
+
+  /** 注销资产目录（VM dispose 时调用） */
+  unregisterAssetDir(dir: string): void {
+    this.assetDirs.delete(dir);
+  }
+
+  /** 磁盘字节只读访问（imgcache → 已注册资产目录；不写盘不触发网络），未命中返回 null */
+  async readDiskBytes(url: string): Promise<ArrayBuffer | null> {
+    return this.readDisk(url);
+  }
+
   /**
    * 扫描 imgcache + ImageKnife 两个目录，总量超出上限时按 mtime（最久未用）优先淘汰到上限的 90%
    * 全程 fileIo 异步 API，不阻塞 UI 线程
@@ -344,6 +415,11 @@ function hashUrl(url: string): string {
   h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
+}
+
+/** 小说资产目录内文件名（novel_cache/{id}.assets/a_{hash}.img，与 ImageCache 回退查找共用） */
+export function assetFileName(url: string): string {
+  return `a_${hashUrl(url)}.img`;
 }
 
 export const imageCache = new ImageCacheService();

@@ -1,8 +1,8 @@
-import { DetailPageParams, IIllustSwiperProvider } from '../common/entity/DetailEntity';
+import { DetailPageParams, IIllustSwiperProvider, NovelDetailParams } from '../common/entity/DetailEntity';
 import SearchHistoryInfo from '../common/entity/SearchHistoryInfo';
 import { generateSuggestions, SuggestionItem } from '../common/entity/SearchSuggestion';
 import { PixState, _PixState } from '../entryability/AppState';
-import { PixivIllust, PixivNovel, PixivTrendingTag, UserPreview } from '../services/PixivTypes';
+import { PixivIllust, PixivListResult, PixivNovel, PixivTrendingTag, SearchFilterOptions, UserPreview } from '../services/PixivTypes';
 import { SearchHistoryTable } from '../common/utils/database/impl/SearchHistoryDao';
 import { createLogger } from '../common/utils/Logger';
 import { toastUtil } from '../common/utils/ToastUtils';
@@ -11,6 +11,23 @@ import { appSettings } from '../common/entity/SettingsModel';
 import { muteFilter } from '../services/MuteFilter';
 
 const logger = createLogger('SearchViewModel')
+
+/** 搜索排序方式 */
+export type SearchSortOption = 'date_desc' | 'date_asc' | 'popular';
+/** 搜索匹配目标 */
+export type SearchTargetOption = 'partial_match_for_tags' | 'exact_match_for_tags' | 'title_and_caption' | 'text';
+
+/** 高级过滤条件（R-18/AI 为本地过滤，其余走服务端参数）；@Trace 字段支持面板双向编辑 */
+@ObservedV2
+export class SearchAdvancedFilter {
+  @Trace sort: SearchSortOption = 'date_desc';
+  @Trace target: SearchTargetOption = 'partial_match_for_tags';
+  @Trace startDate: string = '';
+  @Trace endDate: string = '';
+  @Trace minBookmark: number = 0;
+  @Trace r18: 'all' | 'safe' | 'r18' = 'all';
+  @Trace ai: 'all' | 'exclude' | 'only' = 'all';
+}
 
 
 @ObservedV2
@@ -38,6 +55,9 @@ class SearchViewModel implements IIllustSwiperProvider {
 
   @Trace keyword: string = '';
   @Trace searchType: 'illust' | 'novel' | 'user' = 'illust';
+
+  // 高级过滤条件（面板编辑，应用时触发重搜）
+  @Trace advFilter: SearchAdvancedFilter = new SearchAdvancedFilter();
 
   private lastSearchedIllustKeyword: string = '';
   private lastSearchedNovelKeyword: string = '';
@@ -137,6 +157,96 @@ class SearchViewModel implements IIllustSwiperProvider {
     }
   }
 
+  /** 组装服务端过滤参数（热门排序交给调用方做回退处理） */
+  private buildSearchOptions(): SearchFilterOptions {
+    const f = this.advFilter;
+    return {
+      sort: f.sort === 'popular' ? 'popular_desc' : f.sort,
+      searchTarget: f.target,
+      startDate: f.startDate || undefined,
+      endDate: f.endDate || undefined,
+      minBookmark: f.minBookmark > 0 ? f.minBookmark : undefined,
+    };
+  }
+
+  /** R-18/AI 本地过滤：插画 */
+  private localFilterIllusts(list: PixivIllust[]): PixivIllust[] {
+    const f = this.advFilter;
+    let r = list;
+    if (f.r18 === 'safe') {
+      r = r.filter(i => (i.x_restrict ?? 0) === 0);
+    } else if (f.r18 === 'r18') {
+      r = r.filter(i => (i.x_restrict ?? 0) > 0);
+    }
+    if (f.ai === 'exclude') {
+      r = r.filter(i => i.illust_ai_type !== 2);
+    } else if (f.ai === 'only') {
+      r = r.filter(i => i.illust_ai_type === 2);
+    }
+    return r;
+  }
+
+  /** R-18/AI 本地过滤：小说 */
+  private localFilterNovels(list: PixivNovel[]): PixivNovel[] {
+    const f = this.advFilter;
+    let r = list;
+    if (f.r18 === 'safe') {
+      r = r.filter(n => !n.is_x_restricted && (n.x_restrict ?? 0) === 0);
+    } else if (f.r18 === 'r18') {
+      r = r.filter(n => n.is_x_restricted || (n.x_restrict ?? 0) > 0);
+    }
+    if (f.ai === 'exclude') {
+      r = r.filter(n => n.novel_ai_type !== 2);
+    } else if (f.ai === 'only') {
+      r = r.filter(n => n.novel_ai_type === 2);
+    }
+    return r;
+  }
+
+  /** 热门排序回退：免费账号 popular_desc 报错时改用 收藏数过滤 + 新旧排序（Parfait 方案） */
+  private fallbackPopularOptions(options: SearchFilterOptions): SearchFilterOptions {
+    const fb: SearchFilterOptions = {
+      sort: 'date_desc',
+      searchTarget: options.searchTarget,
+      startDate: options.startDate,
+      endDate: options.endDate,
+      minBookmark: options.minBookmark && options.minBookmark > 500 ? options.minBookmark : 500,
+    };
+    return fb;
+  }
+
+  /** 插画搜索（含热门排序回退） */
+  private async searchIllustWithFallback(word: string): Promise<PixivListResult> {
+    const options = this.buildSearchOptions();
+    try {
+      return await pixiv.searchIllust(word, undefined, options);
+    } catch (e) {
+      if (this.advFilter.sort !== 'popular') {
+        logger.error(`搜索插画失败: ${JSON.stringify(e)}`);
+        return { illusts: [], next_url: null };
+      }
+      logger.info('popular_desc 请求失败，回退收藏数过滤');
+      toastUtil.showToast({ message: $r('app.string.popular_fallback') });
+      return await pixiv.searchIllust(word, undefined, this.fallbackPopularOptions(options));
+    }
+  }
+
+  /** 小说搜索（含热门排序回退） */
+  private async searchNovelWithFallback(word: string): Promise<PixivListResult> {
+    const options = this.buildSearchOptions();
+    try {
+      return await pixiv.searchNovel(word, undefined, options);
+    } catch (e) {
+      if (this.advFilter.sort !== 'popular') {
+        logger.error(`搜索小说失败: ${JSON.stringify(e)}`);
+        return { novels: [], next_url: null };
+      }
+      logger.info('novel popular_desc 请求失败，回退收藏数过滤');
+      toastUtil.showToast({ message: $r('app.string.popular_fallback') });
+      return await pixiv.searchNovel(word, undefined, this.fallbackPopularOptions(options));
+    }
+  }
+
   async doSearch(force: boolean = false) {
     if (!this.keyword) return;
     this.showSuggestions = false
@@ -151,15 +261,15 @@ class SearchViewModel implements IIllustSwiperProvider {
 
     try {
       if (this.searchType === 'illust') {
-        const data = await pixiv.searchIllust(this.keyword, undefined, { sort: 'popular_desc', minBookmark: 1000, searchTarget: 'exact_match_for_tags' });
-        this.resultIllusts = muteFilter.filterIllusts(data.illusts as PixivIllust[]);
+        const data = await this.searchIllustWithFallback(this.keyword);
+        this.resultIllusts = this.localFilterIllusts(muteFilter.filterIllusts(data.illusts as PixivIllust[]));
         this.IllustNextUrl = data.next_url || '';
         this.lastSearchedIllustKeyword = this.keyword;
       }
       // 小说搜索逻辑
       else if (this.searchType === 'novel') {
-        const data = await pixiv.searchNovel(this.keyword, undefined, { sort: 'popular_desc', searchTarget: 'exact_match_for_tags' });
-        this.resultNovels = muteFilter.filterNovels(data.novels || []);
+        const data = await this.searchNovelWithFallback(this.keyword);
+        this.resultNovels = this.localFilterNovels(muteFilter.filterNovels(data.novels || []));
         this.novelNextUrl = data.next_url || '';
         this.lastSearchedNovelKeyword = this.keyword;
       }
@@ -193,11 +303,11 @@ class SearchViewModel implements IIllustSwiperProvider {
       if (this.searchType === 'illust') {
         const data = await pixiv.searchIllust('', nextUrl);
         if (data.illusts)
-        this.resultIllusts.push(...muteFilter.filterIllusts(data.illusts));
+        this.resultIllusts.push(...this.localFilterIllusts(muteFilter.filterIllusts(data.illusts)));
         this.IllustNextUrl = data.next_url || '';
       } else if (this.searchType === 'novel') {
         const data = await pixiv.searchNovel('', nextUrl);
-        if (data.novels) this.resultNovels.push(...muteFilter.filterNovels(data.novels));
+        if (data.novels) this.resultNovels.push(...this.localFilterNovels(muteFilter.filterNovels(data.novels)));
         this.novelNextUrl = data.next_url || '';
       }  else {
         const data = await pixiv.searchUser('', nextUrl);
@@ -228,17 +338,17 @@ class SearchViewModel implements IIllustSwiperProvider {
     const isNumber = /^\d+$/.test(text);
     if (isNumber) {
       const id = Number(text);
-      const params: DetailPageParams = {
-        id,
-      };
       if (type == 'illust') {
         // 跳转至插画详情页
+        const params: DetailPageParams = { id: id };
         PixState.pushPage('illust_detail', params, true);
       } else if (type == 'novel') {
         // 跳转至小说详情页
-        PixState.pushPage('illust_detail', params, true);
+        const params: NovelDetailParams = { id: id };
+        PixState.pushPage('novel_detail', params, true);
       } else {
         // 跳转至画师详情页
+        const params: DetailPageParams = { id: id };
         PixState.pushPage('user_detail', params, true);
       }
       return;
@@ -271,9 +381,15 @@ class SearchViewModel implements IIllustSwiperProvider {
   }
 
   handleLongPressGesture(item: PixivTrendingTag) {
-    // 长按进入详情页
-    const params: DetailPageParams = { id: item.illust.id, illust: item.illust };
-    PixState.pushPage('illust_detail', params, true);
+    // 长按进入详情页：小说模式趋势标签内嵌的是小说（for_android filter），
+    // 按当前模式决定跳小说详情还是插画详情
+    if (appSettings.novel_mode) {
+      const params: NovelDetailParams = { id: item.illust.id };
+      PixState.pushPage('novel_detail', params, true);
+    } else {
+      const params: DetailPageParams = { id: item.illust.id, illust: item.illust };
+      PixState.pushPage('illust_detail', params, true);
+    }
   }
 
   updateSuggestions(input: string) {
@@ -288,7 +404,8 @@ class SearchViewModel implements IIllustSwiperProvider {
     this.debounceTimerId = setTimeout(() => {
       const tags = this.trendingTags || [];
       const resultList = generateSuggestions(input.trim(), tags, [
-        toastUtil.getResourceString($r('app.string.jump_illusst')),
+        toastUtil.getResourceString(appSettings.novel_mode
+          ? $r('app.string.jump_novel') : $r('app.string.jump_illusst')),
         toastUtil.getResourceString($r('app.string.jump_user')),
         toastUtil.getResourceString($r('app.string.search'))], appSettings.novel_mode);
       this.suggestions = resultList;

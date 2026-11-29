@@ -2,16 +2,18 @@ import { PixState, _PixState } from "../entryability/AppState"
 import { rankVM } from "../viewmodel/RankViewModel"
 import { appSettings } from "../common/entity/SettingsModel"
 import { WaterFlowView } from "../components/WaterFlowView"
-import { FunctionConstants } from "../common/constants/FunctionConstants"
 import { RankTab } from "../common/entity/RankModel"
 import { NovelListView } from "../components/NovelListView"
 import { PixivNovel } from "../services/PixivTypes"
+import { SkeletonPlaceholder } from "../components/SkeletonPlaceholder"
 
 
 @ComponentV2
 export struct Rank {
   @Local showEditPanel: boolean = false
   @Local showDatePicker: boolean = false
+  @Local skeletonOpacity: number = 1
+  private intervalId: number = -1
   private selectedDate: Date = new Date()
 
   // 瀑布流嵌套滚动选项（同主页：外层 List 优先）
@@ -23,9 +25,20 @@ export struct Rank {
   aboutToAppear(): void {
     // 如果已经有配置，自动加载第一项（等 Token 就绪门闩，失败自动重试一次）
     if (!rankVM.isEmptyConfig) {
-      rankVM.currentMode = appSettings.rank_modes[0];
-      rankVM.initialLoad();
+      const firstTab = rankVM.activeTabs[0];
+      if (firstTab) {
+        rankVM.currentMode = firstTab.key;
+        rankVM.initialLoad();
+      }
     }
+    // 骨架屏闪烁动画
+    this.intervalId = setInterval(() => {
+      this.skeletonOpacity = this.skeletonOpacity === 1 ? 0.4 : 1;
+    }, 800);
+  }
+
+  aboutToDisappear(): void {
+    if (this.intervalId !== -1) clearInterval(this.intervalId);
   }
 
   build() {
@@ -35,6 +48,10 @@ export struct Rank {
       // 内容区域
       if (rankVM.isEmptyConfig) {
         this.EmptyState()
+      } else if (rankVM.isLoading
+        && (appSettings.novel_mode ? rankVM.rankNovels.length === 0 : rankVM.rankList.length === 0)) {
+        // 首载/切 Tab/切日期时的骨架屏（加载更多不打断列表，不显示）
+        this.RankSkeleton()
       } else {
         this.RankList()
       }
@@ -146,6 +163,7 @@ export struct Rank {
   @Builder RankList() {
     if (appSettings.novel_mode) {
       NovelListView({
+        contentEndOffset: 52,
         novelList: rankVM.rankNovels,
         onItemClick: (novel: PixivNovel) => { rankVM.handleNovelClick(novel); },
         onReachEnd: () => { rankVM.loadMore(); }
@@ -174,6 +192,21 @@ export struct Rank {
     }
   }
 
+  // 骨架屏：小说模式为列表占位，插画模式为瀑布流占位
+  @Builder RankSkeleton() {
+    Scroll() {
+      Column() {
+        SkeletonPlaceholder({ blinkOpacity: this.skeletonOpacity })
+      }
+      .width('100%')
+      .padding({ left: PixState.PageMarginValue, right: PixState.PageMarginValue })
+    }
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring)
+    .layoutWeight(1)
+    .width('100%')
+  }
+
   // 编辑面板：勾选 + 拖拽排序
   @Builder EditPanelBuilder() {
     Column() {
@@ -189,7 +222,7 @@ export struct Rank {
       Grid() {
         ForEach(rankVM.editingModes, (key: string, index?: number) => {
           GridItem() {
-            Text(FunctionConstants.ILLUST_RANK_MODES[key])
+            Text(rankVM.rankLabel(key))
               .fontSize(14)
               .padding({ left: 12, right: 12, top: 8, bottom: 8 })
               .borderRadius(20)
@@ -225,7 +258,7 @@ export struct Rank {
 
   // 拖拽时跟随手指的半透明幽灵组件
   @Builder DragItemBuilder(key: string) {
-    Text(FunctionConstants.ILLUST_RANK_MODES[key])
+    Text(rankVM.rankLabel(key))
       .fontSize(14)
       .padding({ left: 12, right: 12, top: 8, bottom: 8 })
       .borderRadius(20)

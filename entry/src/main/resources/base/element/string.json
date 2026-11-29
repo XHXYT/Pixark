@@ -97,6 +97,10 @@
       "value": "搜索插画标题或画师昵称"
     },
     {
+      "name": "search_placeholder_novel",
+      "value": "搜索小说标题或作者昵称"
+    },
+    {
       "name": "search_placeholder_2",
       "value": "输入搜索词或 ID"
     },
@@ -123,6 +127,10 @@
     {
       "name": "jump_illusst",
       "value": "跳转到作品"
+    },
+    {
+      "name": "jump_novel",
+      "value": "跳转到小说"
     },
     {
       "name": "comment",
@@ -449,6 +457,10 @@
       "value": "显示插画标题"
     },
     {
+      "name": "show_tag_translation",
+      "value": "显示标签译文"
+    },
+    {
       "name": "the_number_of_downloads",
       "value": "同时下载数目"
     },
@@ -579,6 +591,42 @@
     {
       "name": "part_type_desc",
       "value": "图号类型"
+    },
+    {
+      "name": "part_pad_desc",
+      "value": "页码补零至 N 位"
+    },
+    {
+      "name": "tag_desc",
+      "value": "第一个标签"
+    },
+    {
+      "name": "tag_example",
+      "value": "東方"
+    },
+    {
+      "name": "tags_join_desc",
+      "value": "前5个标签（-连接）"
+    },
+    {
+      "name": "tags_join_example",
+      "value": "東方-少女-和服"
+    },
+    {
+      "name": "series_desc",
+      "value": "系列名（无系列时为空）"
+    },
+    {
+      "name": "series_example",
+      "value": "夏日合集"
+    },
+    {
+      "name": "slash_desc",
+      "value": "子目录分隔符，可按作者/系列归档"
+    },
+    {
+      "name": "slash_example",
+      "value": "{user_name}/"
     },
     {
       "name": "tags_desc",
@@ -786,6 +834,14 @@
       "value": "确定要清空图片缓存吗？"
     },
     {
+      "name": "clear_novel_cache",
+      "value": "清理小说缓存"
+    },
+    {
+      "name": "confirm_clear_novel_cache",
+      "value": "清理浏览产生的小说缓存，已下载的小说不受影响"
+    },
+    {
       "name": "load_more",
       "value": "加载更多"
     },
@@ -990,8 +1046,24 @@
       "value": "以图搜图"
     },
     {
+      "name": "image_search_result_title",
+      "value": "搜图结果"
+    },
+    {
       "name": "image_search_desc",
       "value": "选择一张图片，通过 SauceNAO 搜索 Pixiv 原作品"
+    },
+    {
+      "name": "image_search_desc_saucenao",
+      "value": "适合动漫/插画，数据库覆盖 Pixiv 最全，附相似度"
+    },
+    {
+      "name": "image_search_desc_iqdb",
+      "value": "适合动漫风格图片，多站匹配，速度较快"
+    },
+    {
+      "name": "image_search_desc_ascii2d",
+      "value": "适合动漫/二次元图片，多站匹配，无相似度"
     },
     {
       "name": "pick_image",
@@ -1022,12 +1094,24 @@
       "value": "上传失败，已打开网页版"
     },
     {
+      "name": "image_autofill_hint",
+      "value": "自动上传被拦截，已帮你填好图片，请在网页中点击搜索"
+    },
+    {
+      "name": "a2d_challenge_hint",
+      "value": "完成下方人机验证后将自动继续搜索"
+    },
+    {
+      "name": "open_in_browser",
+      "value": "浏览器打开"
+    },
+    {
       "name": "image_search_webview_mode",
       "value": "以图搜图使用网页模式"
     },
     {
       "name": "image_search_webview_mode_sub",
-      "value": "用 WebView 打开 SauceNAO"
+      "value": "用 WebView 打开网页版搜索结果"
     },
     {
       "name": "mute_settings",
@@ -1298,6 +1382,18 @@
       "value": "下载动图 (GIF)"
     },
     {
+      "name": "download_all_illusts",
+      "value": "下载全部图片"
+    },
+    {
+      "name": "download_illust",
+      "value": "下载图片"
+    },
+    {
+      "name": "download_whole_series",
+      "value": "下载全系列"
+    },
+    {
       "name": "ugoira_gif_processing",
       "value": "正在合成动图 GIF…"
     },
@@ -1330,8 +1426,52 @@
       "value": "已恢复到上次阅读位置"
     },
     {
+      "name": "reading_flip_mode_label",
+      "value": "翻页模式"
+    },
+    {
+      "name": "reading_volume_paging",
+      "value": "音量键翻页"
+    },
+    {
+      "name": "reading_flip_scroll",
+      "value": "滚动"
+    },
+    {
+      "name": "reading_flip_slide",
+      "value": "横滑"
+    },
+    {
+      "name": "reading_flip_cover",
+      "value": "覆盖"
+    },
+    {
+      "name": "reading_flip_simulation",
+      "value": "仿真"
+    },
+    {
+      "name": "bookmark_list_title",
+      "value": "书签"
+    },
+    {
+      "name": "bookmark_add_current",
+      "value": "添加当前页书签"
+    },
+    {
+      "name": "bookmark_empty",
+      "value": "暂无书签"
+    },
+    {
+      "name": "bookmark_empty_excerpt",
+      "value": "（无摘要）"
+    },
+    {
+      "name": "bookmark_added",
+      "value": "已添加书签"
+    },
+    {
       "name": "read_progress_percent",
-      "value": "已读 %d%%"
+      "value": "已读 %d%"
     },
     {
       "name": "novel_series",
@@ -1354,6 +1494,34 @@
       "value": "取消追更"
     },
     {
+      "name": "novel_watch",
+      "value": "小说追更"
+    },
+    {
+      "name": "novel_watch_empty",
+      "value": "还没有在追的小说系列\n在系列页点「追更」后，可在这里查看更新"
+    },
+    {
+      "name": "novel_series_info",
+      "value": "共 %d 章 · 更新于 %s"
+    },
+    {
+      "name": "novel_unwatch_confirm",
+      "value": "确定不再追更该系列吗？"
+    },
+    {
+      "name": "novel_offline_reading",
+      "value": "网络不佳，已加载离线正文"
+    },
+    {
+      "name": "save_txt_success",
+      "value": "TXT 已保存"
+    },
+    {
+      "name": "save_txt_failed",
+      "value": "保存失败，请重试"
+    },
+    {
       "name": "series_completed",
       "value": "已完结"
     },
@@ -1368,6 +1536,202 @@
     {
       "name": "read_progress_done",
       "value": "已读"
+    },
+    {
+      "name": "caption_collapse",
+      "value": "收起"
+    },
+    {
+      "name": "caption_expand",
+      "value": "展开全部"
+    },
+    {
+      "name": "reading_mode_label",
+      "value": "阅读模式"
+    },
+    {
+      "name": "reading_mode_native",
+      "value": "原生渲染"
+    },
+    {
+      "name": "reading_mode_webview",
+      "value": "网页渲染"
+    },
+    {
+      "name": "reading_font_size",
+      "value": "字号"
+    },
+    {
+      "name": "reading_line_spacing",
+      "value": "行间距"
+    },
+    {
+      "name": "reading_theme_label",
+      "value": "阅读主题"
+    },
+    {
+      "name": "theme_light",
+      "value": "☀️ 日间"
+    },
+    {
+      "name": "theme_sepia",
+      "value": "🌿 护眼"
+    },
+    {
+      "name": "theme_dark",
+      "value": "🌙 夜间"
+    },
+    {
+      "name": "novel_text_load_failed",
+      "value": "正文加载失败..."
+    },
+    {
+      "name": "continue_reading",
+      "value": "继续阅读"
+    },
+    {
+      "name": "novel_already_downloaded",
+      "value": "该小说已下载"
+    },
+    {
+      "name": "novel_download_success",
+      "value": "已加入下载管理"
+    },
+    {
+      "name": "novel_export_on_download",
+      "value": "导出选项"
+    },
+    {
+      "name": "novel_export_on_download_sub",
+      "value": "下载小说时同时导出所选格式"
+    },
+    {
+      "name": "novel_export_none",
+      "value": "不导出"
+    },
+    {
+      "name": "novel_export_txt",
+      "value": "TXT"
+    },
+    {
+      "name": "novel_export_epub",
+      "value": "EPUB（含插图）"
+    },
+    {
+      "name": "export_txt",
+      "value": "导出 TXT"
+    },
+    {
+      "name": "export_epub",
+      "value": "导出 EPUB"
+    },
+    {
+      "name": "save_epub_building",
+      "value": "正在生成 EPUB…"
+    },
+    {
+      "name": "save_epub_success",
+      "value": "EPUB 已保存"
+    },
+    {
+      "name": "save_epub_failed",
+      "value": "EPUB 导出失败，请重试"
+    },
+    {
+      "name": "search_filter",
+      "value": "筛选"
+    },
+    {
+      "name": "sort_order",
+      "value": "排序"
+    },
+    {
+      "name": "sort_date_desc",
+      "value": "新→旧"
+    },
+    {
+      "name": "sort_date_asc",
+      "value": "旧→新"
+    },
+    {
+      "name": "sort_popular",
+      "value": "热门"
+    },
+    {
+      "name": "match_target",
+      "value": "匹配目标"
+    },
+    {
+      "name": "target_partial_tags",
+      "value": "部分一致标签"
+    },
+    {
+      "name": "target_exact_tags",
+      "value": "完全一致标签"
+    },
+    {
+      "name": "target_title_caption",
+      "value": "标题与简介"
+    },
+    {
+      "name": "target_text",
+      "value": "正文"
+    },
+    {
+      "name": "date_range",
+      "value": "日期范围"
+    },
+    {
+      "name": "start_date",
+      "value": "开始日期"
+    },
+    {
+      "name": "end_date",
+      "value": "结束日期"
+    },
+    {
+      "name": "clear_date",
+      "value": "清除"
+    },
+    {
+      "name": "min_bookmark",
+      "value": "最低收藏数"
+    },
+    {
+      "name": "r18_content",
+      "value": "R-18 内容"
+    },
+    {
+      "name": "safe_only",
+      "value": "仅全年龄"
+    },
+    {
+      "name": "r18_only",
+      "value": "仅 R-18"
+    },
+    {
+      "name": "ai_content",
+      "value": "AI 作品"
+    },
+    {
+      "name": "exclude_ai",
+      "value": "排除 AI"
+    },
+    {
+      "name": "ai_only",
+      "value": "仅 AI"
+    },
+    {
+      "name": "reset_filter",
+      "value": "重置"
+    },
+    {
+      "name": "apply_filter",
+      "value": "应用"
+    },
+    {
+      "name": "popular_fallback",
+      "value": "当前账号不支持热门排序，已按收藏数过滤展示"
     }
   ]
 }

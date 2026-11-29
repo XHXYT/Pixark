@@ -170,6 +170,17 @@ struct UserSettings {
         }
       }),
       new CustomItemInfo({
+        symbol: $r('sys.symbol.translate'),
+        title: $r('app.string.show_tag_translation'),
+        type: ItemActionType.TOGGLE,
+        id: 'show_tag_translation',
+        value: appSettings.show_tag_translation,
+        onChange: (value) => {
+          appSettings.show_tag_translation = value as boolean
+          appSettings.save()
+        }
+      }),
+      new CustomItemInfo({
         symbol: $r('sys.symbol.globe_badge_heart'),
         title: $r('app.string.image_search_webview_mode'),
         subtitle: $r('app.string.image_search_webview_mode_sub'),
@@ -259,6 +270,23 @@ struct UserSettings {
         value: appSettings.collecting_when_download,
         onChange: (value) => {
           appSettings.collecting_when_download = value as boolean
+          appSettings.save()
+        }
+      }),
+      new CustomItemInfo({
+        symbol: $r('sys.symbol.doc_plaintext'),
+        title: $r('app.string.novel_export_on_download'),
+        subtitle: $r('app.string.novel_export_on_download_sub'),
+        type: ItemActionType.MENU,
+        id: 'novel_export_format',
+        value: appSettings.novel_export_format,
+        menuOptions: [
+          new MenuOption('none', $r('app.string.novel_export_none')),
+          new MenuOption('txt', $r('app.string.novel_export_txt')),
+          new MenuOption('epub', $r('app.string.novel_export_epub'))
+        ],
+        onChange: (value) => {
+          appSettings.novel_export_format = value as string
           appSettings.save()
         }
       }),

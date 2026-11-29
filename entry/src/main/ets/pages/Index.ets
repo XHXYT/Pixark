@@ -22,6 +22,7 @@ import { appSettings, UISettings } from '../common/entity/SettingsModel';
 import { motion } from '@kit.MultimodalAwarenessKit';
 import { HoldingHandleUtil } from '../common/utils/HoldingHandleUtil';
 import { KeyCode } from '@kit.InputKit';
+import { batchSelect } from '../components/BatchSelect';
 
 
 const logger = createLogger('Index')
@@ -53,6 +54,15 @@ struct Index {
   aboutToDisappear(): void {
     // 停止适人握持
     HoldingHandleUtil.stop()
+  }
+
+  onBackPress(): boolean {
+    // 批量选择模式：返回先退出选择，不退出应用
+    if (batchSelect.active) {
+      batchSelect.cancel()
+      return true
+    }
+    return false
   }
 
   build() {

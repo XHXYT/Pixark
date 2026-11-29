@@ -1,11 +1,13 @@
 import { PixivImageComponent } from "../../components/PixivImage";
 import { PixState } from "../../entryability/AppState";
-import { SegmentButtonV2Items, SymbolGlyphModifier, TabSegmentButtonV2 } from '@kit.ArkUI';
+import { SegmentButtonV2Items, TabSegmentButtonV2 } from '@kit.ArkUI';
 import { UserDetailViewModel } from "../../viewmodel/UserDetailViewModel";
 import { UserDetailParams } from "../../common/entity/UserDetailEntity";
 import { DetailPageParams } from "../../common/entity/DetailEntity"; // 用于跳转插画
 import { WaterFlowView } from "../../components/WaterFlowView";
+import { NovelListView } from "../../components/NovelListView";
 import { NaviContainer } from "../../components/NaviContainer";
+import { FrostedTopBar, frostedBarHeight } from "../../components/FrostedTopBar";
 import { muteFilter } from "../../services/MuteFilter";
 import { toastUtil } from "../../common/utils/ToastUtils";
 
@@ -28,6 +30,8 @@ struct UserDetail {
   /** 本次浏览中暂时查看被屏蔽画师 */
   @Local tempViewMuted: boolean = false
 
+  private pageStack: NavPathStack = new NavPathStack()
+
   private tabItems: SegmentButtonV2Items = new SegmentButtonV2Items([
     { text: $r('app.string.works') },
     { text: $r('app.string.collection') },
@@ -36,15 +40,9 @@ struct UserDetail {
 
   build() {
     NaviContainer({
-      title: this.uDV.userData?.user.name,
-      content: () => {
-        if (this.userMuted && !this.tempViewMuted) {
-          this.MuteOverlay()
-        } else {
-          this.Content()
-        }
-      },
+      hideTitleBar: true,
       onReady: (ctx: NavDestinationContext) => {
+        this.pageStack = ctx.pathStack
         const params: UserDetailParams = ctx?.pathInfo?.param as UserDetailParams
         this.userId = params.id
         // 进入画师主页前检查屏蔽状态
@@ -56,22 +54,34 @@ struct UserDetail {
         return false
       },
       showMenu: this.showMenu,
-      buttons: this.userButtons(),
-      menusBuilder: () => { this.UserMenu() }
+      menusBuilder: () => { this.UserMenu() },
+      content: () => { this.PageContent() }
     })
   }
 
-  // 标题栏按钮：屏蔽菜单入口
-  private userButtons(): NavigationMenuItem[] {
-    return [
-      {
-        value: '',
-        symbolIcon: new SymbolGlyphModifier($r('sys.symbol.dot_grid_2x2')),
-        action: () => {
-          this.showMenu = !this.showMenu
-        }
+  /** 页面主体 + 磨砂顶栏：背景/头部内容从栏下穿过，滚动时沉浸 */
+  @Builder
+  PageContent() {
+    Stack() {
+      if (this.userMuted && !this.tempViewMuted) {
+        this.MuteOverlay()
+      } else {
+        this.Content()
       }
-    ]
+      FrostedTopBar({
+        title: this.uDV.userData?.user.name || this.uDV.preUserData?.name || String(this.userId),
+        showMenuButton: true,
+        onMenu: () => {
+          this.showMenu = !this.showMenu
+        },
+        onBack: () => {
+          this.pageStack.pop()
+        }
+      })
+        .width('100%')
+        .position({ x: 0, y: 0 })
+    }
+    .width('100%').height('100%')
   }
 
   // 屏蔽菜单
@@ -141,9 +151,9 @@ struct UserDetail {
 
   @Builder
   Content() {
-    // 主内容滚动区域
+    // 主内容滚动区域：hero 从屏幕顶端开始，背景蔓延到磨砂顶栏后
     List() {
-      // 顶部背景 & 用户信息卡片
+      // 沉浸式头部 & 用户信息
       ListItem() {
         this.UserHeader()
       }
@@ -162,11 +172,12 @@ struct UserDetail {
           .width('100%')
           .padding({ left: PixState.PageMarginValue, right: PixState.PageMarginValue })
 
-          // 作品页签下的类型筛选：插画 / 漫画（pixiv 接口两者独立查询）
+          // 作品页签下的类型筛选：插画 / 漫画 / 小说（pixiv 接口各自独立查询）
           if (this.uDV.tabIndex === 0) {
             Row({ space: 8 }) {
               this.WorksTypePill($r('app.string.illust'), 'illust')
               this.WorksTypePill($r('app.string.manga'), 'manga')
+              this.WorksTypePill($r('app.string.novel'), 'novel')
             }
             .width('100%')
             .justifyContent(FlexAlign.Center)
@@ -179,10 +190,19 @@ struct UserDetail {
       }
       // 内容区域
       ListItem() {
-        if (this.uDV.tabIndex === 0 || this.uDV.tabIndex === 1) {
+        if (this.uDV.tabIndex === 0 && this.uDV.worksType === 'novel') {
+          // 作品 - 小说：封面行列表
+          NovelListView({
+            novelList: this.uDV.userNovels,
+            nestedScroll: this.uDV.nestedScrollOptions,
+            onReachEnd: () => {
+              this.uDV.loadMoreCurrentData()
+            }
+          })
+        } else if (this.uDV.tabIndex === 0 || this.uDV.tabIndex === 1) {
           // 作品 / 收藏：PARENT_FIRST 下外层先滚走头部和按钮，瀑布流才内部滚动，
+          // 底部避让由 WaterFlowView 内部的 contentEndOffset 负责
           WaterFlowView({
-            contentEndOffset: PixState.bottomRectHeight === 0 ? PixState.PageMarginValue : PixState.bottomRectHeight,
             nestedScroll: this.uDV.nestedScrollOptions,
             clipContent: false,
             illustList: this.uDV.currentIllustList,
@@ -194,22 +214,23 @@ struct UserDetail {
             }
           })
         } else {
-          // 详细信息
+          // 详细信息：底部避让由外层 List 的 contentEndOffset 负责
           this.UserDetailList()
         }
       }
     }
     .backgroundColor($r('sys.color.background_primary'))
-    .contentStartOffset(PixState.topRectHeight + 56)
     .edgeEffect(EdgeEffect.Spring)
+    // 底部避让：外层统一负责（同 Rank 页）；内层瀑布流自带的 bottomRectOffset 只在内容真正见底时叠加
+    .contentEndOffset(PixState.bottomRectHeight)
     .width('100%').height('100%')
     .align(Alignment.TopStart)
     .scrollBar(BarState.Off)
   }
 
-  /** 作品类型筛选胶囊（插画/漫画） */
+  /** 作品类型筛选胶囊（插画/漫画/小说） */
   @Builder
-  WorksTypePill(label: ResourceStr, type: 'illust' | 'manga') {
+  WorksTypePill(label: ResourceStr, type: 'illust' | 'manga' | 'novel') {
     Text(label)
       .fontSize(13)
       .fontWeight(this.uDV.worksType === type ? FontWeight.Bold : FontWeight.Normal)
@@ -225,51 +246,68 @@ struct UserDetail {
   @Builder
   UserHeader() {
     Column() {
-      // 背景图
-      Stack({ alignContent: Alignment.Bottom }) {
+      // 沉浸式头部：横幅模糊铺满 + 压暗，从头像到 ID 叠加其上，背景蔓延到磨砂顶栏后
+      Stack() {
         if (this.uDV.userData?.profile?.background_image_url) {
+          // 背景层：横幅图同图弱模糊铺满，保留横幅内容可辨识
           PixivImageComponent({
             imageUrl: this.uDV.userData.profile.background_image_url,
             imageObjectFit: ImageFit.Cover,
             imageBorder: { radius: 0 }
           })
-            .width('100%')
-            .height(200)
+            .width('100%').height('100%')
+            .blur(12)
+        } else if (this.uDV.userData?.user.profile_image_urls.medium || this.uDV.preUserData?.profile_image_urls.medium) {
+          // 无背景图：头像放大铺满做氛围底色（小图放大有伪影，强模糊抹平）
+          PixivImageComponent({
+            imageUrl: this.uDV.userData?.user.profile_image_urls.medium || this.uDV.preUserData?.profile_image_urls.medium || '',
+            imageObjectFit: ImageFit.Cover,
+            imageBorder: { radius: 0 }
+          })
+            .width('100%').height('100%')
+            .blur(40)
         } else {
-          // 如果没有背景图（或者还在加载详情），显示灰色占位
-          Row()
-            .width('100%')
-            .height(200)
-            .backgroundColor($r('sys.color.font_on_fourth'))
+          // 无背景图也无头像（加载中）：主题色打底
+          Column()
+            .width('100%').height('100%')
+            .backgroundColor(PixState.currentThemeColor)
         }
-        // TODO 渐变模糊遮罩
+        // 轻压暗层：保证前景头像与白字可读，又不掩盖用户横幅
+        Column()
+          .width('100%').height('100%')
+          .backgroundColor('#33000000')
+        // 前景：头像 + 名字 + ID（白字，避开磨砂顶栏）
+        Column({ space: 8 }) {
+          PixivImageComponent({
+            imageUrl: this.uDV.userData?.user.profile_image_urls.medium || this.uDV.preUserData?.profile_image_urls.medium || '',
+            imageObjectFit: ImageFit.Cover,
+            imageWidth: 96, imageHeight: 96,
+            imageBorder: { radius: 48 }
+          })
+            .width(96).height(96)
+            .border({ width: 2, color: '#80FFFFFF' })
+            .shadow({ radius: 16, color: '#66000000', offsetX: 0, offsetY: 4 })
+          Text(this.uDV.userData?.user.name || this.uDV.preUserData?.name || '')
+            .fontSize(20)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(Color.White)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .textShadow({ radius: 4, color: '#99000000' })
+          Text(`ID: ${this.uDV.userData?.user.id || this.uDV.preUserData?.id || ''}`)
+            .fontSize(12)
+            .fontColor('#B3FFFFFF')
+            .textShadow({ radius: 2, color: '#99000000' })
+        }
+        .width('100%').height('100%')
+        .justifyContent(FlexAlign.Center)
+        .padding({ top: frostedBarHeight(), bottom: 24 })
       }
       .width('100%')
+      .height(320)
 
-      // 信息内容
+      // hero 下方信息区
       Column({ space: 12 }) {
-        // 头像：优先取 userData.user，取不到则取 preUserData
-        PixivImageComponent({
-          imageUrl: this.uDV.userData?.user.profile_image_urls.medium || this.uDV.preUserData?.profile_image_urls.medium || '',
-          imageWidth: 80, imageHeight: 80,
-          imageBorder: { radius: 40 }
-        })
-        // 名字
-        Text(this.uDV.userData?.user.name || this.uDV.preUserData?.name || '')
-          .fontSize(20)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('sys.color.font_primary'))
-        // ID
-        Text(`ID: ${this.uDV.userData?.user.id || this.uDV.preUserData?.id || ''}`)
-          .fontSize(12)
-          .fontColor($r('sys.color.font_tertiary'))
-        // 简介
-        Text(this.uDV.userData?.user.comment || (this.uDV.isDetailLoading ? $r('app.string.loading_info') : $r('app.string.no_comment')))
-          .fontSize(14)
-          .fontColor($r('sys.color.font_secondary'))
-          .maxLines(3)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .margin({ top: 4 })
         // 关注按钮
         Button(this.uDV.isFollow ? $r('app.string.unfollow') : $r('app.string.follow'))
           .backgroundColor(this.uDV.isFollow ? $r('sys.color.comp_background_list_card') : '#0096fa')
@@ -282,6 +320,13 @@ struct UserDetail {
           .onClick(() => {
             this.uDV.followOrCancel()
           })
+        // 简介
+        Text(this.uDV.userData?.user.comment || (this.uDV.isDetailLoading ? $r('app.string.loading_info') : $r('app.string.no_comment')))
+          .fontSize(14)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(3)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .margin({ top: 4 })
         // 统计数据
         Row() {
           Column({ space: 4 }) {
@@ -303,7 +348,7 @@ struct UserDetail {
           }
           .layoutWeight(1)
           Column({ space: 4 }) {
-                       Text($r('app.string.collection'))
+            Text($r('app.string.collection'))
               .fontSize(12)
               .fontColor($r('sys.color.font_tertiary'))
             Text(`${this.uDV.userData?.profile?.total_illust_bookmarks_public ?? '--'}`)
@@ -315,9 +360,7 @@ struct UserDetail {
         .width('100%')
       }
       .width('100%')
-      .padding({ left: PixState.PageMarginValue, right: PixState.PageMarginValue })
-      .margin({ top: -40 })
-      .zIndex(2)
+      .padding({ left: PixState.PageMarginValue, right: PixState.PageMarginValue, top: 16, bottom: 4 })
     }
     .width('100%')
   }
@@ -387,7 +430,6 @@ struct UserDetail {
     }
     .width('100%')
     .borderRadius(12)
-    .contentEndOffset(PixState.bottomRectHeight)
     .margin({ left: PixState.PageMarginValue, right: PixState.PageMarginValue })
   }
 

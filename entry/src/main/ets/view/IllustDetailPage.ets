@@ -13,6 +13,7 @@ import { DetailPageParams, IIllustSwiperProvider } from "../common/entity/Detail
 import { UserItem } from "../components/UserItem";
 import { PixivImageViewer } from "../components/ImageViewer";
 import { NaviContainer } from "../components/NaviContainer";
+import { FrostedTopBar, frostedBarHeight } from "../components/FrostedTopBar";
 import { appSettings } from "../common/entity/SettingsModel";
 import { hdsEffect } from "@kit.UIDesignKit";
 import { ColorUtils } from "../common/utils/ColorUtils";
@@ -54,7 +55,7 @@ struct IllustDetail {
   build() {
     NaviContainer({
       title: this.illustTitle,
-      hideTitleBar: this.showLargeImage,
+      hideTitleBar: true,
       content: () => { this.Content() },
       onReady: (ctx) => {
         this.pageStack = ctx.pathStack
@@ -110,6 +111,18 @@ struct IllustDetail {
             this.downloadUgoiraGif()
           })
       }
+      // 下载快捷入口：多图显示"下载全部图片"，单图显示"下载图片"（动图走专属 GIF 项）
+      if (this.currentIllust && this.currentIllust.type !== 'ugoira') {
+        MenuItem({
+          content: this.currentIllust.page_count > 1
+            ? $r('app.string.download_all_illusts')
+            : $r('app.string.download_illust')
+        })
+          .onClick(() => {
+            this.showMenu = false
+            this.downloadAllPages()
+          })
+      }
       MenuItem({ content: $r('app.string.mute_this_illust') })
         .enabled(!!this.currentIllust)
         .onClick(() => {
@@ -128,6 +141,22 @@ struct IllustDetail {
           PixState.pushPage('mute_settings', null, true)
         })
     }
+  }
+
+  /** 多图作品：下载全部页（静默查重，命中记录置顶），与列表批量下载共用入队逻辑 */
+  private async downloadAllPages(): Promise<void> {
+    const illust = this.currentIllust
+    if (!illust) return
+    const result = await downloaderVM.addIllustBatchTask(_PixState.Context, illust)
+    let message: string
+    if (result.added > 0 && result.skipped > 0) {
+      message = `${result.added} 张图片加入下载任务，${result.skipped} 张图片已下载过`
+    } else if (result.added > 0) {
+      message = `${result.added} 张图片加入下载任务`
+    } else {
+      message = `${result.skipped} 张图片已下载过`
+    }
+    toastUtil.showToast({ message })
   }
 
   private muteCurrentIllust(): void {
@@ -192,50 +221,69 @@ struct IllustDetail {
   }
 
   @Builder Content() {
-    if (this.swiperProvider && appSettings.swiper_browsing) {
-      // === Swiper 模式 ===
-      Swiper() {
-        Repeat<number>(this.swiperProvider.illustIds)
-          .virtualScroll({ totalCount: this.swiperProvider.illustIds.length, reusable: false }) // 禁用复用，触发加载
-          .key((id: number) => id.toString())
-          .each((ri: RepeatItem<number>) => {
-            IllustDetailContent({
-              illustId: ri.item,
-              sharedId: ri.item === this.initialId ? this.sharedId : '',
-              pageStack: this.pageStack,
-              showLargeImage: this.showLargeImage,
-              onImageLarge: (show) => { this.showLargeImage = show },
-              onTitle: (title) => { this.illustTitle = title },
-              onIllust: (illust) => { this.currentIllust = illust }
+    Stack() {
+      if (this.swiperProvider && appSettings.swiper_browsing) {
+        // === Swiper 模式 ===
+        Swiper() {
+          Repeat<number>(this.swiperProvider.illustIds)
+            .virtualScroll({ totalCount: this.swiperProvider.illustIds.length, reusable: false }) // 禁用复用，触发加载
+            .key((id: number) => id.toString())
+            .each((ri: RepeatItem<number>) => {
+              IllustDetailContent({
+                illustId: ri.item,
+                sharedId: ri.item === this.initialId ? this.sharedId : '',
+                pageStack: this.pageStack,
+                showLargeImage: this.showLargeImage,
+                onImageLarge: (show) => { this.showLargeImage = show },
+                onTitle: (title) => { this.illustTitle = title },
+                onIllust: (illust) => { this.currentIllust = illust }
+              })
             })
-          })
-      }
-      .index(this.swiperProvider.illustIds.indexOf(this.initialId) || 0)
-      .indicator(false)
-      .loop(false)
-      .cachedCount(0, false)
-      .onChange((index: number) => {
-        const total = this.swiperProvider?.illustIds.length || 0;
-        // logger.debug(`[Swiper Log] >>> 滑动变化! 当前Index: ${index}, 列表总数:${total}, 当前ID: ${this.swiperProvider?.illustIds[index]}`);
-        this.currentSwiperIndex = index;
-        this.tryLoadMore(index);
-      })
-      .width('100%')
-      .height('100%')
-    } else {
-      // === 单页模式 ===
-      IllustDetailContent({
-        illustId: this.initialId,
-        sharedId: this.sharedId,
-        pageStack: this.pageStack,
-        showLargeImage: this.showLargeImage,
-        onImageLarge: (show) => { this.showLargeImage = show },
-        onTitle: (title) => { this.illustTitle = title },
-        onIllust: (illust) => { this.currentIllust = illust }
-      })
+        }
+        .index(this.swiperProvider.illustIds.indexOf(this.initialId) || 0)
+        .indicator(false)
+        .loop(false)
+        .cachedCount(0, false)
+        .onChange((index: number) => {
+          const total = this.swiperProvider?.illustIds.length || 0;
+          // logger.debug(`[Swiper Log] >>> 滑动变化! 当前Index: ${index}, 列表总数:${total}, 当前ID: ${this.swiperProvider?.illustIds[index]}`);
+          this.currentSwiperIndex = index;
+          this.tryLoadMore(index);
+        })
         .width('100%')
         .height('100%')
+      } else {
+        // === 单页模式 ===
+        IllustDetailContent({
+          illustId: this.initialId,
+          sharedId: this.sharedId,
+          pageStack: this.pageStack,
+          showLargeImage: this.showLargeImage,
+          onImageLarge: (show) => { this.showLargeImage = show },
+          onTitle: (title) => { this.illustTitle = title },
+          onIllust: (illust) => { this.currentIllust = illust }
+        })
+          .width('100%')
+          .height('100%')
+      }
+      // 磨砂顶栏：绝对定位在顶部，内容从栏下滚过（大图浏览时整层移除）
+      if (!this.showLargeImage) {
+        FrostedTopBar({
+          title: this.illustTitle,
+          showMenuButton: true,
+          onBack: () => {
+            this.pageStack.pop()
+          },
+          onMenu: () => {
+            this.showMenu = !this.showMenu
+          }
+        })
+          .width('100%')
+          .position({ x: 0, y: 0 })
+      }
     }
+    .width('100%')
+    .height('100%')
   }
 
   // 触底预加载逻辑
@@ -336,6 +384,8 @@ struct IllustDetailContent {
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
         .contentEndOffset(PixState.bottomRectHeight == 0 ? PixState.PageMarginValue : PixState.bottomRectHeight)
+        // 内容起始让位磨砂顶栏，起始偏移随内容滚动
+        .contentStartOffset(frostedBarHeight() + 4)
         .padding(({ left: PixState.PageMarginValue, right: PixState.PageMarginValue }))
         .width(PixState.widthBp < 2 ? '100%' : PixState.windowWidth / 2)
 
@@ -539,14 +589,14 @@ struct IllustDetailContent {
       return
     }
     if (this.tagBookmarked) {
-      bookTagStore.remove(tag.name).then((ok: boolean) => {
+      bookTagStore.remove(tag.name, 'illust').then((ok: boolean) => {
         if (ok) {
           this.tagBookmarked = false
           toastUtil.showToast({ message: $r('app.string.book_tag_removed_toast') })
         }
       })
     } else {
-      bookTagStore.add(tag.name, tag.translated_name ?? '').then((ok: boolean) => {
+      bookTagStore.add(tag.name, tag.translated_name ?? '', 'illust').then((ok: boolean) => {
         this.tagBookmarked = true
         toastUtil.showToast({ message: ok ? $r('app.string.book_tag_added') : $r('app.string.book_tag_add_failed') })
       })
@@ -599,6 +649,7 @@ struct IllustDetailContent {
       workTitle: this.iDV.detailData?.title ?? '',
       tagCandidates: this.iDV.detailData?.tags.map((t: PixivTag) => t.name) ?? [],
       defaultPrivate: appSettings.private_collecting,
+      mode: 'illust',
       onConfirm: (result: BookmarkResult) => {
         this.showBookmarkSheet = false
         this.iDV.bookmarkWithDetail(result.restrict, result.tags)
@@ -690,7 +741,7 @@ struct IllustDetailContent {
               .fontSize(13)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-            if (tag.translated_name && tag.translated_name !== tag.name) {
+            if (appSettings.show_tag_translation && tag.translated_name && tag.translated_name !== tag.name) {
               Text(tag.translated_name)
                 .fontColor($r('sys.color.font_secondary'))
                 .fontSize(11)
@@ -708,7 +759,7 @@ struct IllustDetailContent {
               .onAction(() => {
                 this.selectedTag = tag
                 this.showTagDetail = true
-                bookTagStore.exists(tag.name).then((ok: boolean) => {
+                bookTagStore.exists(tag.name, 'illust').then((ok: boolean) => {
                   this.tagBookmarked = ok
                 })
               })

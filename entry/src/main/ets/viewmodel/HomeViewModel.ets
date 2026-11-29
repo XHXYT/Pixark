@@ -29,6 +29,8 @@ class HomeViewModel implements IIllustSwiperProvider {
   @Trace isLoadingMore: boolean = false;
   @Trace isRefreshing: boolean = false
   @Trace isInitialLoading: boolean = true;
+  /** 首页加载失败的错误信息（成功后清空；为空表示无错误或已恢复） */
+  @Trace loadError: string = '';
 
   listScroller: Scroller = new Scroller();
 
@@ -61,43 +63,48 @@ class HomeViewModel implements IIllustSwiperProvider {
     try {
       if (!pixiv.isLogin() && !PixState.isTest) return true;
 
-      // 快速双切模式时，在途响应对应的是旧模式：丢弃并按新模式重载，防止数据串台/空列表
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const modeAtStart = appSettings.novel_mode;
-        // 构建并发任务：亮点 + 推荐作者 + (插画推荐 或者 小说推荐)
-        const tasks: [Promise<SpotlightResponse>, Promise<SearchUserResult>, Promise<PixivListResult>] = [
-          pixiv.getSpotlight(),
-          pixiv.getUserRecommended(), // 独立接口获取推荐作者
-          modeAtStart ? pixiv.getNovelRecommended() : pixiv.getRecommended(true)
-        ];
+        // 快速双切模式时，在途响应对应的是旧模式：丢弃并按新模式重载，防止数据串台/空列表
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const modeAtStart = appSettings.novel_mode;
+          // 构建并发任务：亮点 + 推荐作者 + (插画推荐 或者 小说推荐)
+          // 小说模式无独立作者推荐接口（/v1/user/recommended 为插画向），
+          // 跳过该请求，推荐作者改为从推荐小说作者中随机抽样
+          const userTask: Promise<SearchUserResult | null> = modeAtStart ? Promise.resolve(null) : pixiv.getUserRecommended();
+          const tasks: [Promise<SpotlightResponse>, Promise<SearchUserResult | null>, Promise<PixivListResult>] = [
+            pixiv.getSpotlight(),
+            userTask,
+            modeAtStart ? pixiv.getNovelRecommended() : pixiv.getRecommended(true)
+          ];
 
-        const results = await Promise.all(tasks);
-        // 请求期间模式被再次切换：丢弃过期响应，按新模式重试
-        if (appSettings.novel_mode !== modeAtStart && attempt < 2) {
-          continue;
-        }
+          const results = await Promise.all(tasks);
+          // 请求期间模式被再次切换：丢弃过期响应，按新模式重试
+          if (appSettings.novel_mode !== modeAtStart && attempt < 2) {
+            continue;
+          }
 
-        // 处理亮点
-        this.spotlightList = results[0].spotlight_articles || [];
-        // 处理推荐作者
-        const userData = results[1];
-        this.recommendedUsers = userData.user_previews?.map(up => up.user).filter(Boolean) || [];
+          // 处理亮点
+          this.spotlightList = results[0].spotlight_articles || [];
 
-        // 处理推荐插画 / 小说（按发起请求时的模式归位，避免跨桶错位）
-        const recData = results[2];
-        if (modeAtStart) {
-          this.recommendedNovels = muteFilter.filterNovels(recData.novels || []);
-          this.nextRecommendedNovelUrl = recData.next_url || '';
-        } else {
-          this.recommendedIllusts = muteFilter.filterIllusts(recData.illusts || []);
-          this.nextRecommendedUrl = recData.next_url || '';
+          // 处理推荐插画 / 小说（按发起请求时的模式归位，避免跨桶错位）
+          const recData = results[2];
+          if (modeAtStart) {
+            this.recommendedNovels = muteFilter.filterNovels(recData.novels || []);
+            this.nextRecommendedNovelUrl = recData.next_url || '';
+            this.recommendedUsers = this.deriveNovelAuthors(this.recommendedNovels);
+          } else {
+            const userData = results[1];
+            this.recommendedUsers = userData?.user_previews?.map(up => up.user).filter(Boolean) || [];
+            this.recommendedIllusts = muteFilter.filterIllusts(recData.illusts || []);
+            this.nextRecommendedUrl = recData.next_url || '';
+          }
+          this.loadError = '';
+          return true;
         }
         return true;
-      }
-      return true;
     } catch (e) {
       const err = e as BusinessError;
       logger.error(`!!! 加载首页数据失败: code[${err.code}], msg[${err.message}]`);
+      this.loadError = `[${err.code}] ${err.message || '网络错误'}`;
       return false;
     } finally {
       this.isRefreshing = false
@@ -119,6 +126,7 @@ class HomeViewModel implements IIllustSwiperProvider {
     this.spotlightList = [];
     this.nextRecommendedUrl = '';
     this.nextRecommendedNovelUrl = ''; //
+    this.loadError = '';
     this.isInitialLoading = true;
     this.loadHomeData().then(() => {
       this.endInitialLoading();
@@ -134,6 +142,7 @@ class HomeViewModel implements IIllustSwiperProvider {
         data = await pixiv.getNovelRecommended();
         this.recommendedNovels = muteFilter.filterNovels(data.novels || []);
         this.nextRecommendedNovelUrl = data.next_url || '';
+        this.recommendedUsers = this.deriveNovelAuthors(this.recommendedNovels);
       } else {
         data = await pixiv.getRecommended(true);
         this.recommendedIllusts = muteFilter.filterIllusts(data.illusts || []);
@@ -155,7 +164,6 @@ class HomeViewModel implements IIllustSwiperProvider {
     }
     try {
       this.isLoadingMore = true;
-      toastUtil.showToast({ message: $r('app.string.loading_more'), duration: 3000 })
 
       if (appSettings.novel_mode) {
         const data = await pixiv.getNovelRecommended(this.nextRecommendedNovelUrl);
@@ -173,6 +181,22 @@ class HomeViewModel implements IIllustSwiperProvider {
     } finally {
       this.isLoadingMore = false;
     }
+  }
+
+  /** 小说模式：从推荐小说的作者中随机抽取推荐作者（无独立小说作者推荐接口） */
+  private deriveNovelAuthors(novels: PixivNovel[], count: number = 10): PixivUser[] {
+    // 按作者 ID 去重
+    const uniqueMap = new Map<number, PixivUser>();
+    novels.forEach(n => { if (n.user) uniqueMap.set(n.user.id, n.user); });
+    const users = Array.from(uniqueMap.values());
+    // Fisher-Yates 洗牌后取前 count 个
+    for (let i = users.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const temp = users[i];
+      users[i] = users[j];
+      users[j] = temp;
+    }
+    return users.slice(0, count);
   }
 
   // 小说合并去重（过滤屏蔽项）

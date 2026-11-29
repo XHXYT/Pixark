@@ -10,9 +10,9 @@ import { DetailPageParams } from "../common/entity/DetailEntity";
 import { CardUtil } from "../common/utils/CardUtil";
 import { WaterFlowView } from "../components/WaterFlowView";
 import { UserDetailParams } from "../common/entity/UserDetailEntity";
-import { LengthMetrics } from "@kit.ArkUI";
 import { appSettings } from "../common/entity/SettingsModel";
 import { NovelListView } from "../components/NovelListView";
+import { SkeletonPlaceholder } from "../components/SkeletonPlaceholder";
 
 const logger = createLogger('Home')
 
@@ -44,6 +44,12 @@ export struct Home {
 
   @Builder
   HomeContent() {
+    // 加载失败且无内容可展示：显示错误态（信息 + 重试），避免整页只有两个空标题
+    if (homeViewModel.loadError !== '' &&
+      homeViewModel.recommendedIllusts.length === 0 &&
+      homeViewModel.recommendedNovels.length === 0) {
+      this.HomeError()
+    } else {
     Refresh({ refreshing: homeViewModel.isRefreshing }) {      List({ scroller: homeViewModel.listScroller }) {
         // 顶部亮点
         ListItem() {
@@ -83,6 +89,7 @@ export struct Home {
             // 根据模式切换组件
             if (appSettings.novel_mode) {
               NovelListView({
+                contentEndOffset: 52,
                 nestedScroll: homeViewModel.nestedScrollOptions,
                 novelList: homeViewModel.recommendedNovels,
                 onItemClick: (novel: PixivNovel) => {
@@ -115,6 +122,36 @@ export struct Home {
     }
     .onRefreshing(async () => { await homeViewModel.loadHomeData() })
     .transition(TransitionEffect.OPACITY.animation({ duration: 250, curve: Curve.EaseOut }))
+    }
+  }
+
+  // 首页加载失败错误态
+  @Builder
+  HomeError() {
+    Column({ space: 14 }) {
+      SymbolGlyph($r('sys.symbol.wifi_slash'))
+        .fontSize(56)
+        .fontColor([$r('sys.color.font_tertiary')])
+      Text($r('app.string.loading_failed'))
+        .fontSize(16)
+        .fontColor($r('sys.color.font_secondary'))
+      // 具体错误信息，便于排查网络问题
+      Text(homeViewModel.loadError)
+        .fontSize(12)
+        .fontColor($r('sys.color.font_tertiary'))
+        .textAlign(TextAlign.Center)
+        .padding({ left: 40, right: 40 })
+      Button($r('app.string.retry'))
+        .controlSize(ControlSize.NORMAL)
+        .buttonStyle(ButtonStyleMode.NORMAL)
+        .margin({ top: 8 })
+        .onClick(() => {
+          homeViewModel.resetAndLoad()
+        })
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
   }
 
   // 首页骨架屏
@@ -168,19 +205,7 @@ export struct Home {
             .opacity(this.skeletonOpacity) // 绑定透明度
             .backgroundColor($r('sys.color.comp_divider'))
             .animation({ duration: 800, curve: Curve.EaseInOut })
-          // 简单模拟不同高度的矩形占位
-          Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start, space: { main: LengthMetrics.vp(10), cross: LengthMetrics.vp(10) } }) {
-            ForEach([200, 240, 200, 260], (height: number) => {
-              Column()
-                .width('48%')
-                .height(height)
-                .borderRadius(12)
-                .opacity(this.skeletonOpacity)
-                .backgroundColor($r('sys.color.comp_divider'))
-                .animation({ duration: 800, curve: Curve.EaseInOut })
-            })
-          }
-          .width('100%')
+          SkeletonPlaceholder({ blinkOpacity: this.skeletonOpacity })
         }
         .alignItems(HorizontalAlign.Start)
 

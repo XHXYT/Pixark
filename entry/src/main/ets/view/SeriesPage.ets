@@ -2,9 +2,11 @@ import { NaviContainer } from '../components/NaviContainer';
 import { PixState } from '../entryability/AppState';
 import { PixivImageComponent } from '../components/PixivImage';
 import { NovelSeriesViewModel } from '../viewmodel/NovelSeriesViewModel';
+import { batchDownloadNovel, NovelBatchResult } from '../viewmodel/NovelBatchDownload';
 import { NovelDetailParams, SeriesPageParams } from '../common/entity/DetailEntity';
 import { UserDetailParams } from '../common/entity/UserDetailEntity';
 import { historyVM } from '../viewmodel/HistoryViewModel';
+import { toastUtil } from '../common/utils/ToastUtils';
 import { PixivNovel } from '../services/PixivTypes';
 import { ColorUtils } from '../common/utils/ColorUtils';
 import { createLogger } from '../common/utils/Logger';
@@ -23,6 +25,10 @@ struct SeriesPage {
   @Local seriesTitle: string = '';
   @Local currentNovelId: number = 0;
   @Local readNovelIds: Set<number> = new Set();
+  /** 全系列批量下载进行中 */
+  @Local batchDownloading: boolean = false;
+  /** 批量下载进度文本（"k/N"） */
+  @Local batchProgress: string = '';
   private pageStack: NavPathStack = new NavPathStack();
 
   build() {
@@ -143,7 +149,7 @@ struct SeriesPage {
       .onClick(() => {
         const userId = this.vm?.seriesDetail?.user?.id;
         if (userId) {
-          const params: UserDetailParams = { id: userId };
+          const params: UserDetailParams = { id: userId, worksType: 'novel' };
           PixState.pushPage('user_detail', params, true);
         }
       })
@@ -175,20 +181,36 @@ struct SeriesPage {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
 
-      // 追更按钮
-      Button(this.vm?.isWatched ? $r('app.string.unwatch_series') : $r('app.string.watch_series'))
-        .width('100%')
-        .height(42)
-        .fontSize(15)
-        .fontWeight(FontWeight.Medium)
-        .backgroundColor(this.vm?.isWatched ? $r('sys.color.ohos_id_color_button_normal') : PixState.currentThemeColor)
-        .fontColor(this.vm?.isWatched ? $r('sys.color.font_primary') : Color.White)
-        .borderRadius(21)
-        .onClick(() => {
-          this.vm?.toggleWatch();
-        })
+      // 追更 + 下载全系列
+      Row({ space: 8 }) {
+        Button(this.vm?.isWatched ? $r('app.string.unwatch_series') : $r('app.string.watch_series'))
+          .layoutWeight(1)
+          .height(42)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .backgroundColor(this.vm?.isWatched ? $r('sys.color.ohos_id_color_button_normal') : PixState.currentThemeColor)
+          .fontColor(this.vm?.isWatched ? $r('sys.color.font_primary') : Color.White)
+          .borderRadius(21)
+          .onClick(() => {
+            this.vm?.toggleWatch();
+          })
+        Button(this.batchDownloading && this.batchProgress !== '' ? this.batchProgress : $r('app.string.download_whole_series'))
+          .layoutWeight(1)
+          .height(42)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .backgroundColor(Color.Transparent)
+          .fontColor(PixState.currentThemeColor)
+          .borderRadius(21)
+          .border({ width: 1, color: PixState.currentThemeColor })
+          .enabled(!this.batchDownloading)
+          .opacity(this.batchDownloading ? 0.6 : 1)
+          .onClick(() => {
+            this.downloadAllChapters();
+          })
+      }
+      .width('100%')
     }
-    .padding(16)
     .borderRadius(16)
     .backgroundColor($r('sys.color.comp_background_list_card'))
     .width('100%')
@@ -268,6 +290,60 @@ struct SeriesPage {
     .width('100%')
     .height(48)
     .justifyContent(FlexAlign.Center)
+  }
+
+  /**
+   * 批量下载全系列：先拉全剩余分页，逐章走公共单章批量下载（缓存正文/详情 + 静默登记 + 资产预取）
+   */
+  private async downloadAllChapters(): Promise<void> {
+    const vm = this.vm;
+    if (!vm || this.batchDownloading) {
+      return;
+    }
+    this.batchDownloading = true;
+    this.batchProgress = '';
+    let added = 0;
+    let skipped = 0;
+    let failed = 0;
+    try {
+      // 先把系列剩余分页拉全（有界防死循环，每页约 30 章）
+      let guard = 0;
+      while (vm.hasMore && guard < 50) {
+        await vm.loadMore();
+        guard++;
+      }
+      const novels: PixivNovel[] = vm.novels;
+      for (let i = 0; i < novels.length; i++) {
+        const novel = novels[i];
+        this.batchProgress = `${i + 1}/${novels.length}`;
+        const result: NovelBatchResult = await batchDownloadNovel(novel);
+        if (result === 'added') {
+          added++;
+        } else if (result === 'skipped') {
+          skipped++;
+        } else {
+          failed++;
+        }
+      }
+      let message: string;
+      if (added > 0 && skipped > 0) {
+        message = `${added} 章小说加入下载任务，${skipped} 章已下载过`;
+      } else if (added > 0) {
+        message = `${added} 章小说加入下载任务`;
+      } else if (skipped > 0) {
+        message = `${skipped} 章已下载过`;
+      } else {
+        message = '下载失败，请稍后重试';
+      }
+      if (failed > 0) {
+        message = `${message}，${failed} 章下载失败`;
+      }
+      toastUtil.showToast({ message });
+      logger.info(`batch novel download: series total=${novels.length}, added=${added}, skipped=${skipped}, failed=${failed}`);
+    } finally {
+      this.batchDownloading = false;
+      this.batchProgress = '';
+    }
   }
 
   /** 去除 HTML 标签，用于系列简介展示 */

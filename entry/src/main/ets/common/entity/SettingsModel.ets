@@ -5,6 +5,7 @@ import { FunctionConstants } from "../constants/FunctionConstants";
 import { ReadingTheme } from "./NovelModel";
 import { networkModeState, parseNetworkMode, DEFAULT_IMAGE_HOST } from "../../services/direct/NetworkModeState";
 import { pixivHosts } from "../../services/direct/PixivHosts";
+import { webview } from "@kit.ArkWeb";
 
 /**
  * UI 设定类
@@ -21,6 +22,10 @@ export class _UISettings {
   @Trace reading_line_height: number = 1.8
   /** 阅读模式：native 原生渲染 / webview 网页渲染 */
   @Trace reading_mode: string = 'native'
+  /** 翻页模式：scroll 上下滚动 / slide 横向平移 / cover 覆盖 / simulation 仿真 */
+  @Trace reading_flip_mode: string = 'scroll'
+  /** 音量键翻页（分页模式，默认关） */
+  @Trace reading_volume_paging: boolean = false
 
   constructor() {}
 
@@ -37,6 +42,8 @@ export class _UISettings {
       this.reading_font_size = (json["reading_font_size"] as number) ?? this.reading_font_size;
       this.reading_line_height = (json["reading_line_height"] as number) ?? this.reading_line_height;
       this.reading_mode = (json["reading_mode"] as string) ?? this.reading_mode;
+      this.reading_flip_mode = (json["reading_flip_mode"] as string) ?? this.reading_flip_mode;
+      this.reading_volume_paging = (json["reading_volume_paging"] as boolean) ?? this.reading_volume_paging;
 
       console.info("[UISettings] UI配置加载成功");
     } catch (e) {
@@ -44,7 +51,7 @@ export class _UISettings {
     }
   }
 
-  @Monitor('language', 'main_show', 'color_mode', 'reading_color_mode', 'reading_font_size', 'reading_line_height', 'reading_mode')
+  @Monitor('language', 'main_show', 'color_mode', 'reading_color_mode', 'reading_font_size', 'reading_line_height', 'reading_mode', 'reading_flip_mode', 'reading_volume_paging')
   public async save(): Promise<void> {
     try {
       const data: Record<string, Object> = {
@@ -54,7 +61,9 @@ export class _UISettings {
         "reading_color_mode": this.reading_color_mode,
         "reading_font_size": this.reading_font_size,
         "reading_line_height": this.reading_line_height,
-        "reading_mode": this.reading_mode
+        "reading_mode": this.reading_mode,
+        "reading_flip_mode": this.reading_flip_mode,
+        "reading_volume_paging": this.reading_volume_paging
       };
       const jsonStr: string = JSON.stringify(data);
       await preferenceUtil.put(AppConstants.KEY_UI_SETTINGS, jsonStr);
@@ -72,6 +81,8 @@ export class _UISettings {
       this.reading_font_size = 18;
       this.reading_line_height = 1.8;
       this.reading_mode = 'native';
+      this.reading_flip_mode = 'scroll';
+      this.reading_volume_paging = false;
       this.save();
       console.info("[UISettings] UI配置已恢复默认");
     } catch (error) {
@@ -95,18 +106,23 @@ export class AppSettings {
   @Trace novel_rank_modes: string[] = []
   @Trace file_name: string = FunctionConstants.DEFAULT_SAVE_FORMAT
   @Trace share_text: string = FunctionConstants.DEFAULT_SHARE_FORMAT
-  @Trace show_ai_sign: boolean = true
-  @Trace show_illust_title: boolean = true
+ @Trace show_ai_sign: boolean = true
+ @Trace show_illust_title: boolean = true
+ @Trace show_tag_translation: boolean = true
   @Trace show_H: boolean = false
   @Trace private_collecting: boolean = false
   @Trace follow_after_collecting: boolean = false
   @Trace download_after_collecting: boolean = false
   @Trace collecting_when_download: boolean = false
+  /** 小说下载时导出格式（导出选项）：'none' 不导出 / 'txt' 纯文本 / 'epub' 含插图封面 */
+  @Trace novel_export_format: string = 'none'
   @Trace swiper_browsing: boolean = true
   @Trace show_thumbnail: boolean = false
   @Trace novel_mode: boolean = false
   /** 以图搜图用 WebView 打开 SauceNAO（关闭则用原生结果页） */
   @Trace use_saucenao_webview: boolean = false
+  /** 以图搜图默认源（saucenao / iqdb / ascii2d，进入搜图页时恢复） */
+  @Trace image_search_source: string = 'saucenao'
   /** 屏蔽功能总开关（关闭后所有屏蔽规则暂停生效） */
   @Trace mute_enabled: boolean = true
 
@@ -130,41 +146,53 @@ export class AppSettings {
 
   constructor() {}
 
+  /** 从 JSON 对象逐字段应用配置（load / applyImported 共用），未知字段忽略，缺失字段保持现值 */
+  private applyFields(json: Record<string, Object>): void {
+    this.max_download_count = (json["max_download_count"] as string) ?? this.max_download_count;
+    this.image_preview_quality = (json["image_preview_quality"] as string) ?? this.image_preview_quality;
+    this.image_detail_quality = (json["image_detail_quality"] as string) ?? this.image_detail_quality;
+    this.image_view_quality = (json["image_view_quality"] as string) ?? this.image_view_quality;
+    this.rank_modes = (json["rank_modes"] as string[]) ?? this.rank_modes;
+    this.file_name = (json["file_name"] as string) ?? this.file_name;
+    this.share_text = (json["share_text"] as string) ?? this.share_text;
+    this.show_ai_sign = (json["show_ai_sign"] as boolean) ?? this.show_ai_sign;
+    this.show_illust_title = (json["show_illust_title"] as boolean) ?? this.show_illust_title;
+    this.show_H = (json["show_H"] as boolean) ?? this.show_H;
+    this.private_collecting = (json["private_collecting"] as boolean) ?? this.private_collecting;
+    this.follow_after_collecting = (json["follow_after_collecting"] as boolean) ?? this.follow_after_collecting;
+    this.download_after_collecting = (json["download_after_collecting"] as boolean) ?? this.download_after_collecting;
+    this.collecting_when_download = (json["collecting_when_download"] as boolean) ?? this.collecting_when_download;
+    this.novel_export_format = (json["novel_export_format"] as string) ?? this.novel_export_format;
+    // 旧版布尔开关迁移：曾开启"下载后导出 TXT"的用户保持 TXT 导出
+    if (json["novel_export_format"] === undefined && json["novel_export_on_download"] === true) {
+      this.novel_export_format = 'txt';
+    }
+    this.swiper_browsing = (json["swiper_browsing"] as boolean) ?? this.swiper_browsing;
+    this.show_thumbnail = (json["show_thumbnail"] as boolean) ?? this.show_thumbnail;
+    this.novel_mode = (json["novel_mode"] as boolean) ?? this.novel_mode;
+    this.use_saucenao_webview = (json["use_saucenao_webview"] as boolean) ?? this.use_saucenao_webview;
+    this.image_search_source = (json["image_search_source"] as string) ?? this.image_search_source;
+    this.mute_enabled = (json["mute_enabled"] as boolean) ?? this.mute_enabled;
+    this.network_mode_auth = (json["network_mode_auth"] as string) ?? this.network_mode_auth;
+    this.network_mode_api = (json["network_mode_api"] as string) ?? this.network_mode_api;
+    this.picture_source = (json["picture_source"] as string) ?? this.picture_source;
+    this.custom_hosts = (json["custom_hosts"] as string) ?? this.custom_hosts;
+    this.speed_test_pool = (json["speed_test_pool"] as string) ?? this.speed_test_pool;
+    this.proxy_type = (json["proxy_type"] as string) ?? this.proxy_type;
+    this.proxy_host = (json["proxy_host"] as string) ?? this.proxy_host;
+    this.proxy_port = (json["proxy_port"] as string) ?? this.proxy_port;
+    this.image_cache_limit_mb = (json["image_cache_limit_mb"] as string) ?? this.image_cache_limit_mb;
+  }
+
   public async load(): Promise<void> {
     try {
       const jsonStr: string = await preferenceUtil.get<string>(AppConstants.KEY_APP_SETTINGS, "");
-      if (!jsonStr) return;
+      if (!jsonStr) {
+        this.syncNetworkState();
+        return;
+      }
       const json: Record<string, Object> = JSON.parse(jsonStr);
-
-      this.max_download_count = (json["max_download_count"] as string) ?? this.max_download_count;
-      this.image_preview_quality = (json["image_preview_quality"] as string) ?? this.image_preview_quality;
-      this.image_detail_quality = (json["image_detail_quality"] as string) ?? this.image_detail_quality;
-      this.image_view_quality = (json["image_view_quality"] as string) ?? this.image_view_quality;
-      this.rank_modes = (json["rank_modes"] as string[]) ?? this.rank_modes;
-      this.file_name = (json["file_name"] as string) ?? this.file_name;
-      this.share_text = (json["share_text"] as string) ?? this.share_text;
-      this.show_ai_sign = (json["show_ai_sign"] as boolean) ?? this.show_ai_sign;
-      this.show_illust_title = (json["show_illust_title"] as boolean) ?? this.show_illust_title;
-      this.show_H = (json["show_H"] as boolean) ?? this.show_H;
-      this.private_collecting = (json["private_collecting"] as boolean) ?? this.private_collecting;
-      this.follow_after_collecting = (json["follow_after_collecting"] as boolean) ?? this.follow_after_collecting;
-      this.download_after_collecting = (json["download_after_collecting"] as boolean) ?? this.download_after_collecting;
-      this.collecting_when_download = (json["collecting_when_download"] as boolean) ?? this.collecting_when_download;
-      this.swiper_browsing = (json["swiper_browsing"] as boolean) ?? this.swiper_browsing;
-      this.show_thumbnail = (json["show_thumbnail"] as boolean) ?? this.show_thumbnail;
-      this.novel_mode = (json["novel_mode"] as boolean) ?? this.novel_mode;
-      this.use_saucenao_webview = (json["use_saucenao_webview"] as boolean) ?? this.use_saucenao_webview;
-      this.mute_enabled = (json["mute_enabled"] as boolean) ?? this.mute_enabled;
-      this.network_mode_auth = (json["network_mode_auth"] as string) ?? this.network_mode_auth;
-      this.network_mode_api = (json["network_mode_api"] as string) ?? this.network_mode_api;
-      this.picture_source = (json["picture_source"] as string) ?? this.picture_source;
-      this.custom_hosts = (json["custom_hosts"] as string) ?? this.custom_hosts;
-      this.speed_test_pool = (json["speed_test_pool"] as string) ?? this.speed_test_pool;
-      this.proxy_type = (json["proxy_type"] as string) ?? this.proxy_type;
-      this.proxy_host = (json["proxy_host"] as string) ?? this.proxy_host;
-      this.proxy_port = (json["proxy_port"] as string) ?? this.proxy_port;
-      this.image_cache_limit_mb = (json["image_cache_limit_mb"] as string) ?? this.image_cache_limit_mb;
-
+      this.applyFields(json);
       console.info("[AppSettings] App配置加载成功");
     } catch (e) {
       console.error("[AppSettings] JSON 解析失败，使用默认配置", e);
@@ -173,7 +201,17 @@ export class AppSettings {
     this.syncNetworkState();
   }
 
-  @Monitor('swiper_browsing', 'show_thumbnail', 'rank_modes', 'novel_mode', 'show_illust_title', 'image_cache_limit_mb', 'use_saucenao_webview', 'mute_enabled')
+  /**
+   * 从导入的 JSON 应用配置（应用数据页导入用）并持久化。
+   * 只覆盖 JSON 中存在的字段，缺失字段保持现值。
+   */
+  public applyImported(json: Record<string, Object>): void {
+    this.applyFields(json);
+    this.syncNetworkState();
+    this.save();
+  }
+
+  @Monitor('swiper_browsing', 'show_thumbnail', 'rank_modes', 'novel_mode', 'show_illust_title', 'image_cache_limit_mb', 'use_saucenao_webview', 'image_search_source', 'mute_enabled')
   public async save(): Promise<void> {
     try {
       const data: Record<string, Object> = {
@@ -191,10 +229,12 @@ export class AppSettings {
         "follow_after_collecting": this.follow_after_collecting,
         "download_after_collecting": this.download_after_collecting,
         "collecting_when_download": this.collecting_when_download,
+        "novel_export_format": this.novel_export_format,
         "swiper_browsing": this.swiper_browsing,
         "show_thumbnail": this.show_thumbnail,
         "novel_mode": this.novel_mode,
         "use_saucenao_webview": this.use_saucenao_webview,
+        "image_search_source": this.image_search_source,
         "mute_enabled": this.mute_enabled,
         "network_mode_auth": this.network_mode_auth,
         "network_mode_api": this.network_mode_api,
@@ -222,8 +262,49 @@ export class AppSettings {
     networkModeState.setApiMode(parseNetworkMode(this.network_mode_api));
     networkModeState.setPictureSource(this.picture_source);
     networkModeState.setProxyServer(this.buildProxyUrl());
+    this.syncArkWebProxy();
     this.applyCustomHosts();
     this.applySpeedPool();
+  }
+
+  /**
+   * 把代理设置同步给 ArkWeb：WebView 网络栈不读应用层代理配置，
+   * 被墙站点（danbooru/twitter 等）直连必然失败，需通过 ProxyController 显式下发；
+   * 以图搜图站点保持直连以维持 CF 盾与直连上传行为
+   */
+  private syncArkWebProxy(): void {
+    const proxyUrl = this.buildProxyUrl();
+    try {
+      if (proxyUrl.length === 0) {
+        webview.ProxyController.removeProxyOverride(() => {
+          console.info("[AppSettings] arkweb proxy override removed");
+        });
+        return;
+      }
+      const config = new webview.ProxyConfig();
+      config.insertProxyRule(this.toArkWebProxyRule(proxyUrl));
+      config.insertBypassRule("*.saucenao.com");
+      config.insertBypassRule("*.iqdb.org");
+      config.insertBypassRule("*.ascii2d.net");
+      webview.ProxyController.applyProxyOverride(config, () => {
+        console.info("[AppSettings] arkweb proxy override applied");
+      });
+    } catch (e) {
+      console.error("[AppSettings] arkweb proxy sync failed", e);
+    }
+  }
+
+  /**
+   * ArkWeb 代理规则 scheme 仅支持 http/https/socks，socks5/socks4 需归一为 socks
+   */
+  private toArkWebProxyRule(proxyUrl: string): string {
+    if (proxyUrl.startsWith("socks5://")) {
+      return `socks://${proxyUrl.substring("socks5://".length)}`;
+    }
+    if (proxyUrl.startsWith("socks4://")) {
+      return `socks://${proxyUrl.substring("socks4://".length)}`;
+    }
+    return proxyUrl;
   }
 
   /**
@@ -303,10 +384,12 @@ export class AppSettings {
       this.follow_after_collecting = false;
       this.download_after_collecting = false;
       this.collecting_when_download = false;
+      this.novel_export_format = 'none';
       this.swiper_browsing = true;
       this.show_thumbnail = false;
       this.novel_mode = false
       this.use_saucenao_webview = false
+      this.image_search_source = 'saucenao'
       this.mute_enabled = true
       this.network_mode_auth = 'standard';
       this.network_mode_api = 'standard';

@@ -37,6 +37,17 @@ export default class BookTagInfo {
   translation: string;
 
   /**
+   * 所属模式：illust 插画 / novel 小说（历史存量无值时按 illust 回填）
+   */
+  @Column({
+    name: 'mode',
+    type: 'TEXT',
+    notNull: true,
+    defaultValue: 'illust'
+  })
+  mode: string;
+
+  /**
    * 搜索使用次数（用于智能排序）
    */
   @Column({
@@ -68,9 +79,10 @@ export default class BookTagInfo {
   })
   createdAt: number;
 
-  constructor(name: string, translation: string = '', createdAt: number = new Date().getTime()) {
+  constructor(name: string, translation: string = '', mode: string = 'illust', createdAt: number = new Date().getTime()) {
     this.name = name;
     this.translation = translation;
+    this.mode = mode;
     this.useCount = 0;
     this.lastUsedAt = createdAt;
     this.createdAt = createdAt;

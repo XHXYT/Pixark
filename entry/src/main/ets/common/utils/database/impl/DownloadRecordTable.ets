@@ -15,7 +15,7 @@ export class DownloadRecordTable extends AutoTable<DownloadRecordInfo> {
   }
 
   protected getEntityClass(): Function {
-    return DownloadRecordInfo;
+    return new DownloadRecordInfo().constructor;
   }
 
   getColumnId(): string {

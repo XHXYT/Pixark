@@ -5,12 +5,16 @@ import { createLogger } from '../common/utils/Logger';
 import { _PixState } from '../entryability/AppState';
 import { SearchHistoryTable } from '../common/utils/database/impl/SearchHistoryDao';
 import { IllustHistoryTable } from '../common/utils/database/impl/IllustHistoryDao';
+import { NovelHistoryTable } from '../common/utils/database/impl/NovelHistoryDao';
+import { NovelBookmarkTable } from '../common/utils/database/impl/NovelBookmarkDao';
 import { DownloadRecordTable, getDownloadRecordTable } from '../common/utils/database/impl/DownloadRecordTable';
 import { toastUtil } from '../common/utils/ToastUtils';
 import { AppSettings, appSettings } from '../common/entity/SettingsModel';
 import IllustHistoryInfo from '../common/entity/IllustHistoryInfo';
 import SearchHistoryInfo from '../common/entity/SearchHistoryInfo';
 import DownloadRecordInfo from '../common/entity/DownloadRecordInfo';
+import NovelHistoryInfo from '../common/entity/NovelHistoryInfo';
+import NovelBookmarkInfo from '../common/entity/NovelBookmarkInfo';
 import { util } from '@kit.ArkTS';
 
 const logger = createLogger('AppDataViewModel');
@@ -20,6 +24,8 @@ interface ImportDataStructure {
   illustHistory?: Array<IllustHistoryInfo>;
   searchHistory?: Array<SearchHistoryInfo>;
   downloadRecords?: Array<DownloadRecordInfo>;
+  novelHistory?: Array<NovelHistoryInfo>;
+  novelBookmarks?: Array<NovelBookmarkInfo>;
   settings?: AppSettings;
 }
 
@@ -28,10 +34,13 @@ export class AppDataViewModel {
   private context: Context = _PixState.Context;
   private searchHistoryDB = new SearchHistoryTable(this.context);
   private illustHistoryDB = new IllustHistoryTable(this.context);
+  private novelHistoryDB = new NovelHistoryTable(this.context);
+  private novelBookmarkDB = new NovelBookmarkTable(this.context);
   private downloadRecordDB: DownloadRecordTable = getDownloadRecordTable(this.context);
 
   @Trace imageCacheSize: string = '计算中...';
   @Trace pictureCacheSize: string = '计算中...';
+  @Trace novelCacheSize: string = '计算中...';
 
   private getDateStr(): string {
     const d = new Date();
@@ -95,7 +104,11 @@ export class AppDataViewModel {
       logger.error('SaveFile cancelled or failed', e);
     } finally {
       if (file) {
-        fs.closeSync(file);
+        try {
+          fs.closeSync(file);
+        } catch (e) {
+          logger.warn(`close exported file failed: ${JSON.stringify(e)}`);
+        }
       }
     }
   }
@@ -117,21 +130,30 @@ export class AppDataViewModel {
     return null;
   }
 
-  // 浏览历史
+  // 浏览历史（插画 + 小说，附带小说书签）
   async exportIllustHistory() {
-    const data = await this.illustHistoryDB.queryAllByAccessTimeDesc();
-    await this.saveFile({ illustHistory: data } as Partial<ImportDataStructure>, `PixArk_浏览历史_${this.getDateStr()}.json`);
+    const illust = await this.illustHistoryDB.queryAllByAccessTimeDesc();
+    const novel = await this.novelHistoryDB.queryAll();
+    const bookmarks = await this.novelBookmarkDB.queryAll();
+    await this.saveFile({
+      illustHistory: illust,
+      novelHistory: novel,
+      novelBookmarks: bookmarks
+    } as Partial<ImportDataStructure>, `PixArk_浏览历史_${this.getDateStr()}.json`);
   }
 
   async importIllustHistory() {
     const data = await this.pickAndReadFile();
-    logger.info(`[Import] IllustHistory data exists: ${!!data?.illustHistory}, isArray:${Array.isArray(data?.illustHistory)}`);
-    if (data?.illustHistory && Array.isArray(data.illustHistory)) {
-      logger.info(`[Import] IllustHistory length: ${data.illustHistory.length}`);
+    if (!data) return;
 
+    let hasAnySection = false;
+    const parts: string[] = [];
+
+    // 插画浏览记录
+    if (data.illustHistory && Array.isArray(data.illustHistory)) {
+      hasAnySection = true;
       let updateCount = 0;
       let insertCount = 0;
-
       for (const item of data.illustHistory) {
         // 它内部会根据 pid 查询，存在则更新，不存在则新增
         const existingItems = await this.illustHistoryDB.queryByPid(item.pid);
@@ -143,8 +165,54 @@ export class AppDataViewModel {
         item.id = existingItems.length > 0 ? existingItems[0].id : null;
         await this.illustHistoryDB.save(item);
       }
+      parts.push(`插画记录 新增${insertCount} 更新${updateCount}`);
+    }
 
-      toastUtil.showToast({ message: `导入完成：新增 ${insertCount} 条，更新${updateCount} 条` });
+    // 小说浏览记录
+    if (data.novelHistory && Array.isArray(data.novelHistory)) {
+      hasAnySection = true;
+      let updateCount = 0;
+      let insertCount = 0;
+      for (const item of data.novelHistory) {
+        // novel_id 唯一：本地已有则覆盖更新（保留导入的进度/位置），否则新增
+        const existingItems = await this.novelHistoryDB.query(
+          this.novelHistoryDB.getPredicates().equalTo('novel_id', item.novelId)
+        );
+        if (existingItems.length > 0) {
+          item.id = existingItems[0].id;
+          await this.novelHistoryDB.update(item);
+          updateCount++;
+        } else {
+          item.id = null;
+          await this.novelHistoryDB.insert(item);
+          insertCount++;
+        }
+      }
+      parts.push(`小说记录 新增${insertCount} 更新${updateCount}`);
+    }
+
+    // 小说书签
+    if (data.novelBookmarks && Array.isArray(data.novelBookmarks)) {
+      hasAnySection = true;
+      let insertCount = 0;
+      let skipCount = 0;
+      for (const item of data.novelBookmarks) {
+        // 同一小说同位置（domPos）的书签视为重复，跳过
+        const existing = await this.novelBookmarkDB.queryByNovel(item.novelId);
+        const dup = existing.some((b: NovelBookmarkInfo): boolean => b.domPos === item.domPos);
+        if (dup) {
+          skipCount++;
+          continue;
+        }
+        item.id = null;
+        await this.novelBookmarkDB.addBookmark(item);
+        insertCount++;
+      }
+      parts.push(`书签 新增${insertCount} 跳过${skipCount}`);
+    }
+
+    if (hasAnySection) {
+      toastUtil.showToast({ message: `导入完成：${parts.join('，')}` });
     } else {
       toastUtil.showToast({ message: '文件格式不正确' });
     }
@@ -204,8 +272,17 @@ export class AppDataViewModel {
       for (const item of data.downloadRecords) {
         // 兼容旧导出文件缺少 page 字段的情况，统一按 0 处理
         item.page = item.page ?? 0;
-        // 下载记录按 作品ID+分P 判重，如果本地已经有了，就跳过不再导入（多页作品各分P独立成记录）
-        const existing = await this.downloadRecordDB.queryByIllustAndPage(item.illust_id, item.page);
+        // novel_id 与 illust_id 命名空间独立（数值可能撞号），必须按 work_type 区分判重：
+        // - novel 记录：按 illust_id 列（存 novel_id）+ work_type='novel' 判断
+        // - illust 记录：按 作品ID+分P 判断
+        let existing: DownloadRecordInfo | null = null;
+        if (item.work_type === 'novel') {
+          const records = await this.downloadRecordDB.queryByIllustId(item.illust_id);
+          existing = records.find((r: DownloadRecordInfo): boolean =>
+            r.work_type === 'novel' || (r.task_id ?? '').startsWith('novel-')) ?? null;
+        } else {
+          existing = await this.downloadRecordDB.queryByIllustAndPage(item.illust_id, item.page);
+        }
 
         if (existing) {
           skipCount++;
@@ -213,7 +290,12 @@ export class AppDataViewModel {
         }
         // 不存在则新增：导入的是下载历史，置为已完成（绿色对勾）；文件不在本机沙箱，不显示保存按钮
         item.id = null;
-        item.task_id = `imported_${Date.now()}_${Math.random()}`;
+        if (item.work_type === 'novel') {
+          // 小说记录保留 novel- 前缀 task_id（下载管理跳转/离线阅读/导出 TXT 依赖前缀识别）
+          item.task_id = `novel-${item.illust_id}`;
+        } else {
+          item.task_id = `imported_${Date.now()}_${Math.random()}`;
+        }
         item.status = request.agent.State.COMPLETED;
         item.progress = 0;
         item.filePath = '';
@@ -234,6 +316,9 @@ export class AppDataViewModel {
   async importSettings() {
     const data = await this.pickAndReadFile();
     if (data?.settings && typeof data.settings === 'object') {
+      // 导出的 settings 就是 AppSettings 的 JSON 形态；经 JSON 往返转为普通 Record 后逐字段应用并持久化
+      const json: Record<string, Object> = JSON.parse(JSON.stringify(data.settings)) as Record<string, Object>;
+      appSettings.applyImported(json);
       toastUtil.showToast({ message: '偏好设置导入成功' });
     } else {
       toastUtil.showToast({ message: '文件格式不正确' });
@@ -243,14 +328,15 @@ export class AppDataViewModel {
   // 缓存管理
   /**
    * 计算缓存大小
-   * @param dir 不传则计算全部，传 'ImageKnife' 或 'Pixiv/Pictures' 计算指定目录
+   * @param dir 不传则计算全部，传 'ImageKnife'、'Pixiv/Pictures' 或 'novel_cache' 计算指定目录
    */
   async calculateCacheSize(dir?: string) {
     if (!dir) {
-      // 并发计算两个
+      // 并发计算
       await Promise.all([
         this.calculateCacheSize('ImageKnife'),
-        this.calculateCacheSize('Pixiv/Pictures')
+        this.calculateCacheSize('Pixiv/Pictures'),
+        this.calculateCacheSize('novel_cache')
       ]);
       return;
     }
@@ -288,12 +374,16 @@ export class AppDataViewModel {
         this.imageCacheSize = sizeStr;
       } else if (dir === 'Pixiv/Pictures') {
         this.pictureCacheSize = sizeStr;
+      } else if (dir === 'novel_cache') {
+        this.novelCacheSize = sizeStr;
       }
     } catch (e) {
       if (dir === 'ImageKnife') {
         this.imageCacheSize = '未知';
       } else if (dir === 'Pixiv/Pictures') {
         this.pictureCacheSize = '未知';
+      } else if (dir === 'novel_cache') {
+        this.novelCacheSize = '未知';
       }
     }
   }
@@ -351,6 +441,76 @@ export class AppDataViewModel {
       }
       await this.calculateCacheSize(dir);
     } catch (e) {
+      toastUtil.showToast({ message: '清理失败' });
+    }
+  }
+
+  /**
+   * 清理小说缓存（novel_cache 下的正文/详情缓存文件）。
+   * 已通过「下载管理」下载的小说（work_type='novel' 的下载记录）其缓存文件会被保留，
+   * 其余浏览产生的缓存全部删除。
+   */
+  async clearNovelCache(): Promise<void> {
+    const dir = `${this.context.filesDir}/novel_cache`;
+    try {
+      if (!fs.accessSync(dir)) {
+        toastUtil.showToast({ message: '目录不存在，无需清理' });
+        return;
+      }
+
+      // 已下载小说 ID 集合（下载记录中 work_type='novel' 或 task_id 带 novel- 前缀，兼容旧数据）
+      const records = await this.downloadRecordDB.queryAllDesc();
+      const downloadedIds = new Set<number>();
+      records.forEach((r: DownloadRecordInfo) => {
+        if (r.work_type === 'novel' || (r.task_id ?? '').startsWith('novel-')) {
+          downloadedIds.add(r.illust_id);
+        }
+      });
+
+      let clearedCount = 0;
+      let keptCount = 0;
+      const files = fs.listFileSync(dir);
+      for (const file of files) {
+        // 资产目录 {novelId}.assets（下载时插图/表情/封面字节）：未下载的整目录删除
+        const dirMatch = /^(\d+)\.assets$/.exec(file);
+        if (dirMatch) {
+          if (downloadedIds.has(Number(dirMatch[1]))) {
+            keptCount++;
+          } else {
+            try {
+              fs.rmdirSync(`${dir}/${file}`);
+              clearedCount++;
+            } catch (e) {
+              logger.warn(`清理小说资产目录失败: ${file}`, e);
+            }
+          }
+          continue;
+        }
+        // 文件名形如 {novelId}.txt / {novelId}.json / {novelId}.maps.json
+        const match = /^(\d+)\.(txt|json|maps\.json)$/.exec(file);
+        if (match && downloadedIds.has(Number(match[1]))) {
+          keptCount++;
+          continue;
+        }
+        try {
+          fs.unlinkSync(`${dir}/${file}`);
+          clearedCount++;
+        } catch (e) {
+          logger.warn(`清理小说缓存失败: ${file}`, e);
+        }
+      }
+
+      if (clearedCount > 0) {
+        toastUtil.showToast({
+          message: keptCount > 0 ? `已清理 ${clearedCount} 个文件，保留 ${keptCount} 个已下载小说`
+            : `已清理 ${clearedCount} 个文件`
+        });
+      } else {
+        toastUtil.showToast({ message: '没有可清理的小说缓存' });
+      }
+      await this.calculateCacheSize('novel_cache');
+    } catch (e) {
+      logger.error('clearNovelCache failed', e);
       toastUtil.showToast({ message: '清理失败' });
     }
   }

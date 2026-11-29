@@ -111,14 +111,19 @@
       "buildFunction": "SpotlightListPageBuilder"
     },
     {
-      "name": "sauce_nao",
-      "pageSourceFile": "src/main/ets/view/SauceNaoPage.ets",
-      "buildFunction": "SauceNaoPageBuilder"
+      "name": "image_search",
+      "pageSourceFile": "src/main/ets/view/ImageSearchPage.ets",
+      "buildFunction": "ImageSearchPageBuilder"
     },
     {
-      "name": "sauce_nao_web",
-      "pageSourceFile": "src/main/ets/view/SauceNaoWebPage.ets",
-      "buildFunction": "SauceNaoWebPageBuilder"
+      "name": "image_search_result",
+      "pageSourceFile": "src/main/ets/view/ImageSearchResultPage.ets",
+      "buildFunction": "ImageSearchResultPageBuilder"
+    },
+    {
+      "name": "image_search_web",
+      "pageSourceFile": "src/main/ets/view/ImageSearchWebPage.ets",
+      "buildFunction": "ImageSearchWebPageBuilder"
     },
     {
       "name": "mute_settings",
@@ -139,6 +144,11 @@
       "name": "novel_series",
       "pageSourceFile": "src/main/ets/view/SeriesPage.ets",
       "buildFunction": "SeriesPageBuilder"
+    },
+    {
+      "name": "novel_watch",
+      "pageSourceFile": "src/main/ets/view/more/NovelWatchPage.ets",
+      "buildFunction": "NovelWatchPageBuilder"
     }
   ]
 }

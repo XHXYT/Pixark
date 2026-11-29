@@ -257,7 +257,7 @@ export interface SpotlightArticle {
 /** 搜索筛选项 */
 export interface SearchFilterOptions {
   sort?: 'date_desc' | 'date_asc' | 'popular_desc';
-  searchTarget?: 'partial_match_for_tags' | 'exact_match_for_tags' | 'title_and_caption';
+  searchTarget?: 'partial_match_for_tags' | 'exact_match_for_tags' | 'title_and_caption' | 'text';
   startDate?: string;
   endDate?: string;
   minBookmark?: number;

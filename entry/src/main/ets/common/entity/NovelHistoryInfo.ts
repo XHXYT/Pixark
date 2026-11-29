@@ -56,6 +56,10 @@ export default class NovelHistoryInfo {
   @Column({ name: 'read_progress', type: 'REAL' })
   readProgress: number = 0;
 
+  // 分页模式精确阅读位置（FQHouse domPos 格式 'p2:段下标:段内字符'；空 = 未记录，回退百分比）
+  @Column({ name: 'reading_position', type: 'TEXT' })
+  readingPosition: string = '';
+
   /**
    * 构造函数，直接传入 API 返回的 PixivNovel 对象
    */

@@ -80,6 +80,15 @@ export struct PixivImageComponent {
       return
     }
     const url = this.effectiveUrl()
+    // 内存缓存命中：同步直出（分页翻页重建组件首帧即图片，不闪占位图）
+    const hit: CachedImage | null = imageCache.peek(url, this.decodeTargetPx())
+    if (hit !== null) {
+      this.directMap = hit.pixelMap
+      this.directState = 'success'
+      this.progress(100)
+      this.onLoadListener(hit.width, hit.height)
+      return
+    }
     this.directState = 'loading'
     this.directMap = undefined
     imageCache.load(url, this.decodeTargetPx())
@@ -145,6 +154,8 @@ export struct PixivImageComponent {
             .size({ width: this.imageWidth, height: this.imageHeight })
             .borderRadius(this.radiusValue())
             .id(this.imageID || this.imageUrl)
+            // Image 自 API10 默认 draggable=true，长按触发系统拖拽并吞掉父组件长按手势（批量多选），必须关掉
+            .draggable(false)
             .foregroundBlurStyle(this.showHTips ? BlurStyle.Thick : BlurStyle.NONE,
               { colorMode: ThemeColorMode.SYSTEM, adaptiveColor: AdaptiveColor.DEFAULT, scale: 0.3 })
         } else {
@@ -154,6 +165,7 @@ export struct PixivImageComponent {
             .size({ width: this.imageWidth || '100%', height: this.imageHeight })
             .borderRadius(this.radiusValue())
             .id(this.imageID || this.imageUrl)
+            .draggable(false)
         }
       } else {
         ImageKnifeComponentV2({
@@ -172,7 +184,7 @@ export struct PixivImageComponent {
                 // logger.debug(`[UserAvatar] 加载失败：${err}, Data: `, JSON.stringify(imageInfo))
               },
               onLoadSuccess: (imageInfo: ImageInfo) => {
-                this.onLoadListener(imageInfo.componentWidth, imageInfo.componentHeight)
+                this.onLoadListener(imageInfo.imageWidth, imageInfo.imageHeight)
               }
             }
           }

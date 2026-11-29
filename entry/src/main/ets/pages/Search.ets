@@ -47,7 +47,7 @@ export struct SearchContent {
           .fontSize(22)
           .fontWeight(FontWeight.Bold)
         Stack({ alignContent: Alignment.End }) {
-          Search({ value: searchVM.keyword!!, placeholder: $r('app.string.search_placeholder_1') })
+          Search({ value: searchVM.keyword!!, placeholder: appSettings.novel_mode ? $r('app.string.search_placeholder_novel') : $r('app.string.search_placeholder_1') })
             .defaultFocus(false)
             .focusOnTouch(false)
             .width('100%')
@@ -70,7 +70,7 @@ export struct SearchContent {
             .margin({ right: 12 })
             .padding({ top: 8, bottom: 8, left: 6, right: 2 })
             .onClick(() => {
-              PixState.pushPage(appSettings.use_saucenao_webview ? 'sauce_nao_web' : 'sauce_nao', null, true)
+              PixState.pushPage(appSettings.use_saucenao_webview ? 'image_search_web' : 'image_search', null, true)
             })
         }
         .width('100%')
@@ -170,10 +170,10 @@ export struct SearchContent {
                         imageBorder: { radius: 12 },
                         needMask: true
                       })
-                      // 标签名
+                      // 标签名（按开关决定显示译文或原文）
                       Text() {
                         Span('#')
-                        Span(item.translated_name || item.tag)
+                        Span(appSettings.show_tag_translation ? (item.translated_name || item.tag) : item.tag)
                       }
                       .fontSize(14)
                       .maxLines(1)

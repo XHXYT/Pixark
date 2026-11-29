@@ -110,6 +110,25 @@ export class HistoryViewModel implements IIllustSwiperProvider {
     }
   }
 
+  /** 查询小说分页精确阅读位置（无记录返回空串，调用方回退百分比） */
+  async getNovelReadingPosition(novelId: number): Promise<string> {
+    try {
+      return await this.getNovelDB().queryReadingPosition(novelId);
+    } catch (e) {
+      logger.error('getNovelReadingPosition Error', e);
+      return '';
+    }
+  }
+
+  /** 保存小说分页精确阅读位置（'p2:段下标:段内字符'） */
+  async saveNovelReadingPosition(novelId: number, position: string) {
+    try {
+      await this.getNovelDB().updateReadingPosition(novelId, position);
+    } catch (e) {
+      logger.error('saveNovelReadingPosition Error', e);
+    }
+  }
+
   /** 查询所有已浏览过的小说 ID 集合（用于系列目录标记已读章节） */
   async getReadNovelIds(): Promise<Set<number>> {
     const ids: Set<number> = new Set();

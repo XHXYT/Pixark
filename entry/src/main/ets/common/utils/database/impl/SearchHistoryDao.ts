@@ -2,7 +2,7 @@
 import AutoTable from '../AutoTable';
 import { ValueType } from '../AbsTable';
 import { Table } from '../decorator/Decorators';
-import { Context } from '@kit.AbilityKit';
+import { common } from '@kit.AbilityKit';
 import { createLogger } from '../../Logger';
 import SearchHistoryInfo from '../../../entity/SearchHistoryInfo';
 
@@ -14,7 +14,7 @@ const logger = createLogger('SearchHistoryTable');
 @Table({ db: 'pixiv_manager', name: 'search_history' })
 export class SearchHistoryTable extends AutoTable<SearchHistoryInfo> {
 
-  constructor(context: Context) {
+  constructor(context: common.Context) {
     super(context, 'pixiv_manager', 'search_history');
   }
 
@@ -115,7 +115,12 @@ export class SearchHistoryTable extends AutoTable<SearchHistoryInfo> {
   async fixNullSearchType(): Promise<void> {
     let db = await this.futureDb;
     const sql = `UPDATE ${this.tableName} SET search_type = 'illust' WHERE search_type IS NULL OR search_type = ''`;
-    await db.executeSql(sql);
+    try {
+      await db.executeSql(sql);
+    } catch (e) {
+      logger.error(`fixNullSearchType: executeSql failed: ${JSON.stringify(e)}`);
+      throw e;
+    }
     logger.info('修复 NULL search_type 完成');
   }
 

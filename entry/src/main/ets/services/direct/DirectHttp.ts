@@ -229,17 +229,22 @@ export class DirectHttpClient {
     if (this.proxySession !== undefined) {
       this.proxySession.close();
     }
-    this.proxySession = rcp.createSession({
-      requestConfiguration: {
-        proxy: { url: proxyUrl, createTunnel: 'auto' },
-        processing: {
-          validateResponse: (_response: rcp.Response): boolean => true
-        },
-        transfer: {
-          timeout: { connectMs: 15000, transferMs: 30000 }
+    try {
+      this.proxySession = rcp.createSession({
+        requestConfiguration: {
+          proxy: { url: proxyUrl, createTunnel: 'auto' },
+          processing: {
+            validateResponse: (_response: rcp.Response): boolean => true
+          },
+          transfer: {
+            timeout: { connectMs: 15000, transferMs: 30000 }
+          }
         }
-      }
-    });
+      });
+    } catch (e) {
+      logger.error(`create proxy session failed: ${JSON.stringify(e)}`);
+      throw e;
+    }
     this.proxySessionKey = proxyUrl;
     logger.info(`proxy session created for ${proxyUrl}`);
     return this.proxySession;
@@ -313,20 +318,26 @@ export class DirectHttpClient {
    */
   async speedTestIp(ip: string): Promise<IpSpeedResult> {
     if (this.speedSession === undefined) {
-      this.speedSession = rcp.createSession({
-        requestConfiguration: {
-          proxy: 'no-proxy',
-          security: {
-            remoteValidation: 'skip'
-          },
-          processing: {
-            validateResponse: (_response: rcp.Response): boolean => true
-          },
-          transfer: {
-            timeout: { connectMs: SPEED_TEST_CONNECT_MS, transferMs: SPEED_TEST_TRANSFER_MS }
+      try {
+        this.speedSession = rcp.createSession({
+          requestConfiguration: {
+            proxy: 'no-proxy',
+            security: {
+              remoteValidation: 'skip'
+            },
+            processing: {
+              validateResponse: (_response: rcp.Response): boolean => true
+            },
+            transfer: {
+              timeout: { connectMs: SPEED_TEST_CONNECT_MS, transferMs: SPEED_TEST_TRANSFER_MS }
+            }
           }
-        }
-      });
+        });
+      } catch (e) {
+        const err = e as BusinessError;
+        logger.error(`create speed session failed: ${err.code} ${err.message}`);
+        return { ip: ip, ok: false, bytes: 0, totalMs: 0, ttfbMs: -1, speedKBs: 0, error: `session error ${err.code}` };
+      }
     }
     const headers: Record<string, string> = {
       'Referer': IMAGE_REFERER,

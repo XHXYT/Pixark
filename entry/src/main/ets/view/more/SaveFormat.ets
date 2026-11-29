@@ -23,9 +23,14 @@ struct SaveFormat {
   private placeholderList: SavePlaceholderItem[] = [
     { tag: '{illust_id}', desc: $r('app.string.illust_id_desc'), example: '12345678' },
     { tag: '{part}', desc: $r('app.string.part_desc'), example: '0, 1' },
+    { tag: '{part:3}', desc: $r('app.string.part_pad_desc'), example: '000, 012' },
     { tag: '{title}', desc: $r('app.string.title_desc'), example: $r('app.string.title_example') },
     { tag: '{user_name}', desc: $r('app.string.user_name_desc'), example: $r('app.string.user_name_example') },
     { tag: '{uid}', desc: $r('app.string.uid_desc'), example: '9876543' },
+    { tag: '{tag}', desc: $r('app.string.tag_desc'), example: $r('app.string.tag_example') },
+    { tag: '{tags}', desc: $r('app.string.tags_desc'), example: $r('app.string.tags_example') },
+    { tag: '{series}', desc: $r('app.string.series_desc'), example: $r('app.string.series_example') },
+    { tag: '/', desc: $r('app.string.slash_desc'), example: $r('app.string.slash_example') },
     { tag: '_', desc: $r('app.string.underline_desc'), example: '_' },
     { tag: 'p', desc: $r('app.string.part_type_desc'), example: 'p' }
   ];
@@ -73,12 +78,22 @@ struct SaveFormat {
 
   // 实时预览生成器
   private getPreview(): string {
-    return this.tempFormat
+    // {part:N} 页码补零演示（页码 0 按 N 位补零）
+    let preview = this.tempFormat;
+    const padMatch = preview.match(/\{part:(\d+)\}/);
+    if (padMatch) {
+      const digits = Number(padMatch[1]);
+      preview = preview.replace(/\{part:(\d+)\}/g, '0'.padStart(digits, '0'));
+    }
+    return preview
       .replace(/{illust_id}/g, '12345678')
       .replace(/{part}/g, '0')
       .replace(/{title}/g, '阳光沙滩')
       .replace(/{user_name}/g, '小可爱')
-      .replace(/{uid}/g, '9876543') + '.jpg';
+      .replace(/{uid}/g, '9876543')
+      .replace(/{tag}/g, '東方')
+      .replace(/{tags}/g, '東方-少女-和服')
+      .replace(/{series}/g, '夏日合集') + '.jpg';
   }
 
   @Builder
@@ -191,6 +206,7 @@ struct SaveFormat {
     .width('100%')
     .height('100%')
     .contentStartOffset(16)
+    .contentEndOffset(PixState.bottomRectHeight + 16)
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .padding({ left: PixState.PageMarginValue, right: PixState.PageMarginValue })

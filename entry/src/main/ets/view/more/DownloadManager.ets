@@ -4,7 +4,7 @@ import { DownloadsViewModel, downloaderVM } from "../../viewmodel/DownloadsViewM
 import { SegmentButtonV2Items, SymbolGlyphModifier, TabSegmentButtonV2 } from "@kit.ArkUI";
 import { request } from "@kit.BasicServicesKit";
 import DownloadRecordInfo from "../../common/entity/DownloadRecordInfo";
-import { DetailPageParams } from "../../common/entity/DetailEntity";
+import { DetailPageParams, NovelDetailParams } from "../../common/entity/DetailEntity";
 import { toastUtil } from "../../common/utils/ToastUtils";
 import { NaviContainer } from "../../components/NaviContainer";
 import { PixivImageComponent } from "../../components/PixivImage";
@@ -97,96 +97,47 @@ struct DownloadManager {
                 .shape(CheckBoxShape.CIRCLE)
                 .margin({ right: 12 })
             }
-            Column({ space: 5 }) {
-              Row() {
-                // 左侧：作品信息
-                this.TitleBuilder(item)
-                // 右侧：状态与操作
-                if (!this.dVM.isEditMode) {
-                  Row({ space: 8 }) {
-                    if (item.status === request.agent.State.COMPLETED) {
-                      // 保存标志（仅当沙箱有文件且尚未保存过时显示）
-                      if (!item.savedToGallery && this.dVM.isFileInSandbox(item.filePath)) {
-                        Button({ type: ButtonType.Circle }) {
-                          SymbolGlyph($r('sys.symbol.save'))
-                            .fontSize(18)
-                            .fontColor([$r('sys.color.ohos_id_color_primary')])
-                        }
-                        .backgroundColor(Color.Transparent)
-                        .onClick(() => {
-                          // 点击触发手动保存
-                          this.dVM.manualSaveToGallery(item);
-                        })
-                      }
-                      // 完成标志
-                      SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
-                        .fontSize(20)
-                        .fontColor([$r('sys.color.ohos_id_color_palette4')])
-                    } else if (item.status === request.agent.State.RUNNING || item.status === request.agent.State.RETRYING) {
-                      // 下载中：显示进度和暂停
-                      Text(item.progress.toString() || '0%')
-                        .fontSize(14)
-                        .fontColor($r('sys.color.ohos_id_color_emphasize'))
-
-                      Button({ type: ButtonType.Circle }) {
-                        SymbolGlyph($r('sys.symbol.pause_fill'))
-                          .fontSize(18)
-                          .fontColor([$r('sys.color.ohos_id_color_primary')])
-                      }
-                      .backgroundColor(Color.Transparent)
-                      .onClick(() => {
-                        this.dVM.pauseTask(item.task_id);
-                      })
-                    } else if (item.status === request.agent.State.PAUSED) {
-                      // 暂停：继续
-                      Button($r('app.string.continue'))
-                        .fontSize(14)
-                        .height(32)
-                        .onClick(() => {
-                          this.dVM.resumeTask(item.task_id);
-                        })
-                    } else if (item.status === request.agent.State.FAILED || item.status === request.agent.State.STOPPED) {
-                      // 失败/停止：重试
-                      Button({ type: ButtonType.Circle }) {
-                        SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-                          .fontSize(18)
-                          .fontColor([$r('sys.color.ohos_id_color_primary')])
-                      }
-                      .backgroundColor(Color.Transparent)
-                      .onClick(() => {
-                        this.dVM.restartTask(item.task_id);
-                      })
-                      // 删除
-                      Button({ type: ButtonType.Circle }) {
-                        SymbolGlyph($r('sys.symbol.trash_fill'))
-                          .fontSize(18)
-                          .fontColor([Color.Red])
-                      }
-                      .backgroundColor(Color.Transparent)
-                      .onClick(() => this.dVM.deleteOneTask(item))
-                    } else {
-                      // 等待中
-                      Text($r('app.string.in_line'))
-                        .fontSize(14)
-                        .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-                    }
+            if (this.dVM.isNovelRecord(item)) {
+              // 小说记录：仿历史记录小说列表的卡片风格
+              this.NovelCardBuilder(item)
+            } else {
+              Column({ space: 5 }) {
+                Row() {
+                  // 左侧：作品信息
+                  this.TitleBuilder(item)
+                  // 右侧：状态与操作
+                  if (!this.dVM.isEditMode) {
+                    this.StatusActions(item)
                   }
                 }
-              }
-              .width('100%')
-              if (item.status == request.agent.State.RUNNING) {
-                Progress({ value: item.progress, type: ProgressType.Linear })
+                .width('100%')
+                if (item.status == request.agent.State.RUNNING) {
+                  Progress({ value: item.progress, type: ProgressType.Linear })
+                }
               }
             }
           }
           .borderRadius(16)
-          .backgroundColor($r('sys.color.button_background_color_transparent'))
-          .padding({ left: 16, right: 16, top: appSettings.show_thumbnail ? 4 : 16, bottom: appSettings.show_thumbnail ? 4 : 16 })
+          .backgroundColor(this.dVM.isNovelRecord(item)
+            ? $r('sys.color.comp_background_list_card')
+            : $r('sys.color.button_background_color_transparent'))
+          .padding(this.dVM.isNovelRecord(item)
+            ? { left: 12, right: 12, top: 12, bottom: 12 }
+            : { left: 16, right: 16, top: appSettings.show_thumbnail ? 4 : 16, bottom: appSettings.show_thumbnail ? 4 : 16 })
+          // 编辑模式下小说卡片整卡片着色反馈（与历史记录列表一致）
+          .foregroundColor(this.dVM.isNovelRecord(item) && this.dVM.isEditMode
+            ? this.dVM.isSelected(item.task_id) ? '#33007DFF' : '#22000000'
+            : undefined)
         }
         .onClick(() => {
           if (!this.dVM.isEditMode) {
-            // 打开插画详情
-            this.openIllust(item.illust_id);
+            if (this.dVM.isNovelRecord(item)) {
+              // 打开小说详情（可离线阅读）
+              this.openNovel(item.illust_id);
+            } else {
+              // 打开插画详情
+              this.openIllust(item.illust_id);
+            }
           } else {
             this.dVM.toggleSelect(item.task_id);
           }
@@ -306,6 +257,117 @@ struct DownloadManager {
     .layoutWeight(1)
   }
 
+  // 下载状态与操作（列表项右侧）
+  @Builder StatusActions(item: DownloadRecordInfo) {
+    Row({ space: 8 }) {
+      if (item.status === request.agent.State.COMPLETED) {
+        // 保存标志（仅当沙箱有文件且尚未保存过时显示；小说为导出 TXT）
+        if (!item.savedToGallery && this.dVM.isFileInSandbox(item.filePath)) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph(this.dVM.isNovelRecord(item)
+              ? $r('sys.symbol.share') : $r('sys.symbol.save'))
+              .fontSize(18)
+              .fontColor([$r('sys.color.ohos_id_color_primary')])
+          }
+          .backgroundColor(Color.Transparent)
+          .onClick(() => {
+            // 点击触发手动保存（小说记录在 VM 内转导出 TXT）
+            this.dVM.manualSaveToGallery(item);
+          })
+        }
+        // 完成标志
+        SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+          .fontSize(20)
+          .fontColor([$r('sys.color.ohos_id_color_palette4')])
+      } else if (item.status === request.agent.State.RUNNING || item.status === request.agent.State.RETRYING) {
+        // 下载中：显示进度和暂停
+        Text(item.progress.toString() || '0%')
+          .fontSize(14)
+          .fontColor($r('sys.color.ohos_id_color_emphasize'))
+
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.pause_fill'))
+            .fontSize(18)
+            .fontColor([$r('sys.color.ohos_id_color_primary')])
+        }
+        .backgroundColor(Color.Transparent)
+        .onClick(() => {
+          this.dVM.pauseTask(item.task_id);
+        })
+      } else if (item.status === request.agent.State.PAUSED) {
+        // 暂停：继续
+        Button($r('app.string.continue'))
+          .fontSize(14)
+          .height(32)
+          .onClick(() => {
+            this.dVM.resumeTask(item.task_id);
+          })
+      } else if (item.status === request.agent.State.FAILED || item.status === request.agent.State.STOPPED) {
+        // 失败/停止：重试
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+            .fontSize(18)
+            .fontColor([$r('sys.color.ohos_id_color_primary')])
+        }
+        .backgroundColor(Color.Transparent)
+        .onClick(() => {
+          this.dVM.restartTask(item.task_id);
+        })
+        // 删除
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.trash_fill'))
+            .fontSize(18)
+            .fontColor([Color.Red])
+        }
+        .backgroundColor(Color.Transparent)
+        .onClick(() => this.dVM.deleteOneTask(item))
+      } else {
+        // 等待中
+        Text($r('app.string.in_line'))
+          .fontSize(14)
+          .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+      }
+    }
+  }
+
+  // 小说记录卡片：仿历史记录小说列表风格（封面 + 标题 + 作者·时间 + 下载状态）
+  @Builder NovelCardBuilder(item: DownloadRecordInfo) {
+    Column() {
+      Row({ space: 12 }) {
+        // 左侧封面（小说封面一般竖版 2:3 比例）
+        PixivImageComponent({
+          imageUrl: item.thumbnail,
+          imageObjectFit: ImageFit.Cover,
+          needClick: false,
+          imageBorder: { radius: 8 }
+        }).width(56).height(76)
+        // 右侧信息
+        Column({ space: 4 }) {
+          Text(item.title || $r('app.string.unknown_works'))
+            .fontSize(15)
+            .fontColor($r('sys.color.ohos_id_color_text_primary'))
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text() {
+            Span(item.artistName || $r('app.string.unknown_artist'))
+            Span(' · ')
+            Span(this.formatTime(item.create_time))
+          }
+          .fontSize(12)
+          .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        // 右侧：状态与操作
+        if (!this.dVM.isEditMode) {
+          this.StatusActions(item)
+        }
+      }.width('100%')
+      if (item.status == request.agent.State.RUNNING) {
+        Progress({ value: item.progress, type: ProgressType.Linear })
+      }
+    }
+    .width('100%')
+  }
+
   // 侧滑删除按钮
   @Builder
   DeleteSwipeButton(item: DownloadRecordInfo) {
@@ -388,6 +450,15 @@ struct DownloadManager {
     }
     // 跳转详情页
     PixState.pushPage('illust_detail', params, true);
+  }
+
+  // 打开小说详情
+  private openNovel(novelId: number | undefined) {
+    if (!novelId) return;
+    const params: NovelDetailParams = {
+      id: novelId
+    };
+    PixState.pushPage('novel_detail', params, true);
   }
 
   // 格式化时间

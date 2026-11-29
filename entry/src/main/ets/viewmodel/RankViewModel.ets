@@ -53,7 +53,16 @@ export class RankViewModel implements IIllustSwiperProvider {
     });
   }
 
-  get isEmptyConfig(): boolean { return appSettings.rank_modes.length === 0; }
+  get isEmptyConfig(): boolean {
+    return appSettings.novel_mode ? appSettings.novel_rank_modes.length === 0 : appSettings.rank_modes.length === 0;
+  }
+
+  /** 按当前模式取榜单项显示名 */
+  rankLabel(key: string): string {
+    return appSettings.novel_mode
+      ? (FunctionConstants.NOVEL_RANK_MODES[key] || key)
+      : (FunctionConstants.ILLUST_RANK_MODES[key] || key);
+  }
 
   changeMode(mode: string) {
     if (this.currentMode === mode) return;
@@ -157,11 +166,14 @@ export class RankViewModel implements IIllustSwiperProvider {
     }
   }
 
-  // 编辑面板逻辑
+  // 编辑面板逻辑（按当前模式编辑对应的榜单配置）
   openEditMode() {
-    const allAvailableKeys = Object.keys(FunctionConstants.ILLUST_RANK_MODES)
+    const allAvailableKeys = Object.keys(appSettings.novel_mode
+      ? FunctionConstants.NOVEL_RANK_MODES
+      : FunctionConstants.ILLUST_RANK_MODES)
       .filter(key => appSettings.show_H || !key.includes('r18'));
-    const currentSelectedKeys = appSettings.rank_modes.filter(key => allAvailableKeys.includes(key));
+    const currentSelectedKeys = (appSettings.novel_mode ? appSettings.novel_rank_modes : appSettings.rank_modes)
+      .filter(key => allAvailableKeys.includes(key));
     this.editingSelected = new Set(currentSelectedKeys);
     const unselectedKeys = allAvailableKeys.filter(key => !this.editingSelected.has(key));
     this.editingModes = [...currentSelectedKeys, ...unselectedKeys];
@@ -184,6 +196,18 @@ export class RankViewModel implements IIllustSwiperProvider {
   saveModes() {
     const finalModes = this.editingModes.filter(key => this.editingSelected.has(key));
     if (finalModes.length === 0) { toastUtil.showToast({ message: '至少选择一个项目' }); return; }
+    if (appSettings.novel_mode) {
+      const isSame = finalModes.length === appSettings.novel_rank_modes.length
+        && finalModes.every((value, index) => value === appSettings.novel_rank_modes[index]);
+      if (isSame) return;
+      appSettings.novel_rank_modes = [...finalModes];
+      if (!appSettings.novel_rank_modes.includes(this.currentMode)) {
+        this.currentMode = appSettings.novel_rank_modes[0];
+        this.fetchRanking();
+      }
+      toastUtil.showToast({ message: '配置已保存' });
+      return;
+    }
     const isSame = finalModes.length === appSettings.rank_modes.length && finalModes.every((value, index) => value === appSettings.rank_modes[index]);
     if (isSame) return;
     appSettings.rank_modes = [...finalModes];

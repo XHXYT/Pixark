@@ -182,6 +182,22 @@ struct AppData {
           }
         })
       }),
+      new CustomItemInfo({
+        symbol: $r('sys.symbol.trash'),
+        title: $r('app.string.clear_novel_cache'),
+        subtitle: $r('app.string.confirm_clear_novel_cache'),
+        type: ItemActionType.DIALOG,
+        id: 'clear_novel_cache',
+        isDanger: true,
+        value: appDataVM.novelCacheSize,
+        dialogConfig: new DialogConfig({
+          buttons: [$r('app.string.cancel'), $r('app.string.clear')],
+          onClick: (btn, index, dialog) => {
+            if (index === 1) appDataVM.clearNovelCache();
+            dialog?.close()
+          }
+        })
+      }),
     ]
   }
 

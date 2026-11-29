@@ -1,4 +1,4 @@
-import { PixState, _PixState } from "../entryability/AppState"
+import { PixState } from "../entryability/AppState"
 import { PixivIllust } from "../services/PixivTypes"
 import { WaterFlowColumnsTemplate } from "../common/utils/breakpoint/BreakPoint"
 import { CardUtil } from "../common/utils/CardUtil"
@@ -9,6 +9,7 @@ import { ImageUtils } from '../common/utils/ImageUtils';
 import { FunctionConstants } from "../common/constants/FunctionConstants"
 import { pixiv } from "../services/PixivService"
 import { toastUtil } from "../common/utils/ToastUtils"
+import { batchSelect } from './BatchSelect'
 
 const logger = createLogger('WaterFlowView')
 
@@ -28,6 +29,11 @@ export struct WaterFlowView {
 
   @Event onCardClick: (illust: PixivIllust) => void
   @Event onReachEnd: () => void
+
+  aboutToDisappear(): void {
+    // 页面退出时同步收起批量选择悬浮条
+    batchSelect.cancel()
+  }
 
   build() {
     WaterFlow() {
@@ -81,11 +87,22 @@ export struct WaterFlowView {
             offsetX: 6,
             offsetY: 6
           })
-          // .visibility(homeViewModel.hiddenIllustId === illust.id ? Visibility.None : Visibility.Visible)
+          // 多选模式：右上角选择圈（overlay 不参与布局测量，不影响卡片尺寸链）
+          .overlay(this.SelectBadge(illust), { align: Alignment.TopEnd })
+          .onClick(() => {
+            // 多选模式：点卡片切换勾选；正常模式：进详情
+            if (batchSelect.active) {
+              batchSelect.toggle(illust.id)
+            } else {
+              this.onCardClick(illust)
+            }
+          })
+          .gesture(LongPressGesture()
+            .onAction(() => {
+              // 长按进入多选并勾选当前卡片（传列表提供者：加载更多换数组后仍取最新）
+              batchSelect.activate(this.getUIContext(), (): PixivIllust[] => this.illustList, illust.id)
+            }))
         }
-        .onClick(() => {
-          this.onCardClick(illust)
-        })
       }, (iilust: PixivIllust) => `${iilust.id}${iilust.title}`)
     }
     .rowsGap(10)
@@ -104,6 +121,31 @@ export struct WaterFlowView {
       logger.debug('滚动到瀑布流底部，开始加载更多');
       this.onReachEnd()
     })
+  }
+
+  /** 多选模式右上角选择圈（overlay 渲染，不占布局空间） */
+  @Builder
+  SelectBadge(illust: PixivIllust) {
+    if (batchSelect.active) {
+      Stack() {
+        if (batchSelect.selectedIds.has(illust.id)) {
+          SymbolGlyph($r('sys.symbol.checkmark'))
+            .fontSize(14)
+            .fontColor([Color.White])
+        }
+      }
+      .width(24)
+      .height(24)
+      .borderRadius(12)
+      .backgroundColor(batchSelect.selectedIds.has(illust.id)
+        ? PixState.currentThemeColor : $r('sys.color.comp_background_primary'))
+      .border({
+        width: 1.5,
+        color: batchSelect.selectedIds.has(illust.id)
+          ? PixState.currentThemeColor : $r('sys.color.font_secondary')
+      })
+      .margin(8)
+    }
   }
 
 }

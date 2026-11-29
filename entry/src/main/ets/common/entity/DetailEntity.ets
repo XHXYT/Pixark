@@ -21,6 +21,8 @@ export interface DetailPageParams {
 // 小说传参
 export interface NovelDetailParams {
   id: number;
+  /** 历史页「继续阅读」快捷入口：详情加载完成后直接进入阅读模式 */
+  autoEnterReading?: boolean;
 }
 
 // 小说系列页传参

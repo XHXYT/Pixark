@@ -7,6 +7,7 @@ import { TabBuild } from "../common/entity/IndexEntity";
 import { PixivIllust, PixivNovel } from "../services/PixivTypes";
 import { NovelListView } from "../components/NovelListView";
 import { appSettings } from "../common/entity/SettingsModel";
+import { SkeletonPlaceholder } from "../components/SkeletonPlaceholder";
 
 
 @ComponentV2
@@ -97,19 +98,8 @@ export struct Favorite {
           .opacity(this.skeletonOpacity)
           .backgroundColor($r('sys.color.comp_divider'))
           .animation({ duration: 800, curve: Curve.EaseInOut })
-        // 模拟内容区 (瀑布流占位)
-        Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start, space: { main: LengthMetrics.vp(10), cross: LengthMetrics.vp(10) } }) {
-          ForEach([220, 180, 250, 200, 240, 190], (height: number) => {
-            Column()
-              .width('48%')
-              .height(height)
-              .borderRadius(12)
-              .opacity(this.skeletonOpacity)
-              .backgroundColor($r('sys.color.comp_divider'))
-              .animation({ duration: 800, curve: Curve.EaseInOut })
-          })
-        }
-        .width('100%')
+        // 模拟内容区：小说模式为列表占位，插画模式为瀑布流占位
+        SkeletonPlaceholder({ blinkOpacity: this.skeletonOpacity })
       }
       .width('100%')
       .padding({ left: PixState.PageMarginValue, right: PixState.PageMarginValue })
@@ -190,6 +180,7 @@ export struct Favorite {
           } else {
             // 小说列表（动态/收藏）
             NovelListView({
+              contentEndOffset: this.parseBarHeightValue(PixState.TabBarHeight),
               novelList: favVM.currentNovels,
               onItemClick: (novel: PixivNovel) => {
               },

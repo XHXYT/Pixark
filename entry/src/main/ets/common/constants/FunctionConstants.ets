@@ -20,6 +20,7 @@ export class FunctionConstants {
     'week_rookie': '新人',
     'day_r18': 'XVIII 日榜',
     'week_r18': 'XVIII 周榜',
+    'week_r18g': 'XVIII G 周榜',
     'day_male_r18': 'XVIII 男性向',
     'day_female_r18': 'XVIII 女性向',
   };

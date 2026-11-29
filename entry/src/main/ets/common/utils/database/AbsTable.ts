@@ -1,6 +1,6 @@
 import ITable from './ITable';
 import rdb from '@ohos.data.relationalStore';
-import { Context } from '@ohos.arkui.UIContext';
+import { common } from '@kit.AbilityKit';
 import { createLogger } from '../Logger';
 
 export type ValueType = number | string | boolean | Uint8Array;
@@ -21,7 +21,7 @@ export default abstract class AbsTable<T> implements ITable {
   private readonly dbName;
   protected futureDb: Promise<rdb.RdbStore>
 
-  constructor(dbName: string, tableName: string, context: Context) {
+  constructor(dbName: string, tableName: string, context: common.Context) {
     if (!dbName.toLowerCase().endsWith('.db')) {
       dbName = dbName + '.db';
       logger.debug(`Auto append .db suffix: ${dbName}`);
@@ -34,12 +34,18 @@ export default abstract class AbsTable<T> implements ITable {
   /**
    * 获取并初始化数据库
    */
-  private async initDb(context: Context): Promise<rdb.RdbStore> {
+  private async initDb(context: common.Context): Promise<rdb.RdbStore> {
     logger.debug('initDb dbName=' + this.dbName + ' tableName=' + this.tableName)
-    let db = await rdb.getRdbStore(context, {
-      name: this.dbName,
-      securityLevel: rdb.SecurityLevel.S1
-    })
+    let db: rdb.RdbStore;
+    try {
+      db = await rdb.getRdbStore(context, {
+        name: this.dbName,
+        securityLevel: rdb.SecurityLevel.S1
+      })
+    } catch (e) {
+      logger.error(`getRdbStore failed: ${JSON.stringify(e)}`)
+      throw e
+    }
     logger.debug('initDb db=' + db)
     await this.init(db)
     logger.debug('initDb executeSql=' + this.getCreateTableSql())
@@ -51,7 +57,12 @@ export default abstract class AbsTable<T> implements ITable {
    * @param db
    */
   protected async init(db: rdb.RdbStore): Promise<void> {
-    return db.executeSql(this.getCreateTableSql())
+    try {
+      return await db.executeSql(this.getCreateTableSql())
+    } catch (e) {
+      logger.error(`init executeSql failed: ${JSON.stringify(e)}`)
+      throw e
+    }
   }
 
   /**
@@ -92,7 +103,12 @@ export default abstract class AbsTable<T> implements ITable {
       await db.executeSql("update sqlite_sequence SET seq = 0 where name ='" + this.tableName + "'")
       db.commit()
     } catch (e) {
-      db.rollBack()
+      logger.error(`clearTable failed: ${JSON.stringify(e)}`)
+      try {
+        db.rollBack()
+      } catch (rollError) {
+        logger.error(`rollBack failed: ${JSON.stringify(rollError)}`)
+      }
     }
   }
 
@@ -105,7 +121,12 @@ export default abstract class AbsTable<T> implements ITable {
     this.bindToValuesBucket(bucket, item)
 
     let db = await this.futureDb
-    return db.insert(this.tableName, bucket)
+    try {
+      return await db.insert(this.tableName, bucket)
+    } catch (e) {
+      logger.error(`insert failed: ${JSON.stringify(e)}`)
+      throw e
+    }
   }
 
   /**
@@ -137,7 +158,12 @@ export default abstract class AbsTable<T> implements ITable {
    */
   async deleteItem(predicates: rdb.RdbPredicates): Promise<number> {
     let db = await this.futureDb
-    return db.delete(predicates)
+    try {
+      return await db.delete(predicates)
+    } catch (e) {
+      logger.error(`delete failed: ${JSON.stringify(e)}`)
+      throw e
+    }
   }
 
   /**
@@ -153,7 +179,12 @@ export default abstract class AbsTable<T> implements ITable {
     if (!predicates) {
       predicates = this.getPredicates().equalTo(this.getColumnId(), this.getEntityId(item))
     }
-    return db.update(bucket, predicates)
+    try {
+      return await db.update(bucket, predicates)
+    } catch (e) {
+      logger.error(`update failed: ${JSON.stringify(e)}`)
+      throw e
+    }
   }
 
   /**
@@ -174,13 +205,24 @@ export default abstract class AbsTable<T> implements ITable {
   async query(predicates: rdb.RdbPredicates, columns?: Array<string>): Promise<T[]> {
     logger.debug('queryAll')
     let db = await this.futureDb
-    let resultSet = await db.query(predicates, columns)
+    let resultSet: rdb.ResultSet;
+    try {
+      resultSet = await db.query(predicates, columns)
+    } catch (e) {
+      logger.error(`query failed: ${JSON.stringify(e)}`)
+      throw e
+    }
     let items = []
-    if (resultSet.goToFirstRow()) {
-      do {
-        logger.debug('queryAll rowIndex = ' + resultSet.rowIndex)
-        items.push(this.createItem(resultSet))
-      } while (resultSet.goToNextRow())
+    try {
+      if (resultSet.goToFirstRow()) {
+        do {
+          logger.debug('queryAll rowIndex = ' + resultSet.rowIndex)
+          items.push(this.createItem(resultSet))
+        } while (resultSet.goToNextRow())
+      }
+    } catch (e) {
+      logger.error(`traverse resultSet failed: ${JSON.stringify(e)}`)
+      throw e
     }
     logger.debug('queryAll items = ' + JSON.stringify(items))
     return items;

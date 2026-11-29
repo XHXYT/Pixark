@@ -1,21 +1,40 @@
-import { LengthMetrics } from '@kit.ArkUI';
-import webview from '@ohos.web.webview';
+import { LengthMetrics, componentUtils, display, window } from '@kit.ArkUI';
 import { NovelDetailViewModel } from '../viewmodel/NovelDetailViewModel';
 import { PixivImageComponent } from '../components/PixivImage';
-import { PixState } from '../entryability/AppState';
+import { PixState, _PixState } from '../entryability/AppState';
 import { PixivTag } from '../services/PixivTypes';
 import { NaviContainer } from '../components/NaviContainer';
+import { FrostedTopBar, frostedBarHeight } from '../components/FrostedTopBar';
 import { CommentPanel } from './CommentPanel';
 import { ColorUtils } from '../common/utils/ColorUtils';
 import { createLogger } from '../common/utils/Logger';
-import { getThemeConfig, ReadingTheme } from '../common/entity/NovelModel';
+import { NovelEmojiSpan, NovelParagraph, ReadingFlipMode, ReadingTheme, decodeDomPos, getThemeConfig } from '../common/entity/NovelModel';
 import { NovelDetailParams, SeriesPageParams } from '../common/entity/DetailEntity';
+import { UserDetailParams } from '../common/entity/UserDetailEntity';
 import { toastUtil } from '../common/utils/ToastUtils';
-import { installWebSchemeHandler } from '../services/direct/WebDirect';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { UISettings, appSettings } from '../common/entity/SettingsModel';
 import { BookmarkSheet, BookmarkResult } from '../components/BookmarkSheet';
+import { fileIo as fs, picker } from '@kit.CoreFileKit';
+import NovelBookmarkInfo from '../common/entity/NovelBookmarkInfo';
+import { FqChapterLayout, FqReaderLayoutMetrics, FqReaderPageData } from '../reader/ReaderTypes';
+import { FqMeasureFn, FqPaginationEngine, fqPageIndexForPosition } from '../reader/FqPagination';
+import { FqPageCanvas } from '../reader/FqPageCanvas';
+import { NovelEmojiText } from '../reader/NovelEmojiText';
+import { FqReaderFlip } from '../reader/FqReaderFlip';
+import { FqFlipTurnController } from '../reader/FqFlipTurn';
+import { ReadingFooter } from '../reader/ReadingFooter';
+import { FqVolumeKeyPaging } from '../reader/utils/FqVolumeKeyPaging';
+import { imageCache } from '../services/direct/ImageCache';
+import { downloaderVM } from '../viewmodel/DownloadsViewModel';
 
 const logger = createLogger('NovelDetailPage');
+
+/** 插图预取任务（url + 解码宽度 px，与组件 decodeTargetPx 一致保证缓存键命中） */
+class ImagePrefetchTask {
+  url: string = '';
+  px: number = 0;
+}
 
 @Builder
 export function NovelDetailBuilder(name: string, param: Object) {
@@ -28,14 +47,15 @@ struct NovelDetail {
 
   @Local vm: NovelDetailViewModel | null = null;
   @Local isReadingMode: boolean = false;
-  @Local showReadingSettings: boolean = false;
+  @Local showReadingSheet: boolean = false;
+  @Local readingSheetKind: 'settings' | 'bookmarks' = 'settings';
   @Local showCommentPanel: boolean = false;
   @Local showReadingBars: boolean = true;
   @Local showBookmarkSheet: boolean = false;
+  @Local captionExpanded: boolean = false;
+  @Local captionTruncated: boolean = false;
 
-  private webController: webview.WebviewController = new webview.WebviewController();
   private pageStack: NavPathStack = new NavPathStack();
-  private htmlLoaded: boolean = false;
   private novelId: number = 0;
 
   // 原生阅读器滚动进度追踪
@@ -43,10 +63,29 @@ struct NovelDetail {
   private viewportHeight: number = 0;
   private contentHeight: number = 0;
   private lastSavedPercent: number = -1;
+  // 滚动模式页眉标题（视口顶端所在章题，无章题回退小说标题）
+  @Local scrollHeaderTitle: string = '';
+  private lastHeaderRefreshMs: number = 0;
+  // 眉区高快照（进阅读时捕获）：隐藏系统状态栏后 topRectHeight 会变小，
+  // 分页 headerZoneVp 是捕获值，滚动留白若响应式跟随会偏矮，故同款捕获
+  private scrollHeaderZoneVp: number = 0;
+
+  // 分页阅读状态（翻页模式 ≠ scroll 时启用）
+  @Local pagedLayout: FqChapterLayout | null = null;
+  @Local pagedMetrics: FqReaderLayoutMetrics | null = null;
+  @Local pageIndex: number = 0;
+  private paginationEngine: FqPaginationEngine | null = null;
+  private turnController: FqFlipTurnController = new FqFlipTurnController();
+  private lastPagedKey: string = '';
+  /** 插图预取队列（邻近页优先，翻页时重排） */
+  private imagePrefetchQueue: ImagePrefetchTask[] = [];
+  private imagePrefetchInflight: number = 0;
+  private imagePrefetchDone: Set<string> = new Set<string>();
 
   build() {
     NaviContainer({
       title: this.isReadingMode ? undefined : $r('app.string.novel_detail'),
+      hideTitleBar: true,
       onReady: (ctx: NavDestinationContext) => {
         this.pageStack = ctx.pathStack;
         let params: NovelDetailParams | null = null;
@@ -57,8 +96,14 @@ struct NovelDetail {
           this.novelId = params.id;
           try {
             this.vm = new NovelDetailViewModel(this.novelId);
-            this.vm.fetchDetail();
-            this.vm.fetchNovelContent();
+            if (params.autoEnterReading === true) {
+              this.vm.fetchDetail().then(() => {
+                this.enterReadingMode();
+              });
+            } else {
+              this.vm.fetchDetail();
+              this.vm.fetchNovelContent();
+            }
           } catch (e) {
             logger.error('[onReady] Init Error:', e);
           }
@@ -68,7 +113,7 @@ struct NovelDetail {
         if (this.isReadingMode) {
           this.saveCurrentProgress();
           this.isReadingMode = false;
-          this.htmlLoaded = false;
+          FqVolumeKeyPaging.disable();
           return true;
         }
         return false;
@@ -77,10 +122,6 @@ struct NovelDetail {
         this.Content()
       }
     })
-      .bindSheet(this.showReadingSettings!!, this.ReadingSettingsPanel(), {
-        height: '50%',
-        dragBar: true,
-      })
   }
 
   // 收藏弹层
@@ -90,6 +131,7 @@ struct NovelDetail {
       workTitle: this.vm?.novelInfo?.title ?? '',
       tagCandidates: this.vm?.tagCandidates ?? [],
       defaultPrivate: appSettings.private_collecting,
+      mode: 'novel',
       onConfirm: (result: BookmarkResult) => {
         this.showBookmarkSheet = false;
         this.vm?.bookmark(result.restrict, result.tags);
@@ -138,14 +180,16 @@ struct NovelDetail {
   @Builder
   DetailMode() {
     Stack({ alignContent: 8 - PixState.buttonPosition }) {
-      Scroll() {
-        Column({ space: 0 }) {
+      List({ space: 0 }) {
+        ListItem() {
           this.HeroCoverSection()
+        }
+        ListItem() {
           Column({ space: 20 }) {
             this.StatsRow()
             this.TagsSection()
             this.CaptionSection()
-            if (this.vm!.novelInfo?.series?.id) {
+            if (this.vm?.novelInfo?.series?.id) {
               this.SeriesSection()
             }
             this.CommentEntry()
@@ -157,8 +201,22 @@ struct NovelDetail {
           .padding({ left: 16, right: 16, top: 20, bottom: 120 })
         }
       }
+      .width('100%').height('100%')
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
+      // 磨砂顶栏：绝对定位在顶部，封面模糊背景蔓延到栏后，内容从栏下滚过
+      FrostedTopBar({
+        title: this.vm?.novelInfo?.title || '',
+        trailingIcon: $r('sys.symbol.circle_and_arrow_down'),
+        onTrailingClick: () => {
+          this.downloadNovel();
+        },
+        onBack: () => {
+          this.pageStack.pop()
+        }
+      })
+        .width('100%')
+        .position({ x: 0, y: 0 })
       // 底部收藏
       this.BottomActionBar()
     }
@@ -171,34 +229,164 @@ struct NovelDetail {
       }
     })
   }
+
+  /** 封面区高度：随窗口高度自适应（约 48% 窗口高，限制在 300~560），不再写死 */
+  private heroHeight(): number {
+    const wh = PixState.windowHeight;
+    if (wh <= 0) {
+      return 360;
+    }
+    return Math.min(Math.max(wh * 0.48, 300), 560);
+  }
+
+  /** 前景封面原始宽高比，图片加载完成后回填；0 表示未知（按竖版封面 0.7 估计） */
+  @Local coverAspect: number = 0
+
+  /** hero 大标题展开状态：默认 2 行截断，点击显示全部，再点收起 */
+  @Local titleExpanded: boolean = false
+
+  /** 大标题展开后比收起态多出的实际渲染高度（最终值，立即生效，驱动渐变标题层先行撑开） */
+  @Local titleExtra: number = 0
+
+  /** 大标题展开增量的动画值：hero 高度用它平滑过渡，与 titleExtra 的差值被 hero clip 裁掉 */
+  @Local titleAnimExtra: number = 0
+
+  /** 收起态（≤2 行）标题实际渲染高度，由 onAreaChange 回填 */
+  @Local titleCollapsedHeight: number = 0
+
+  /** 标题展开/收起动画进行中：此期间不更新收起态基准高度，避免中间值污染 */
+  @Local titleAnimating: boolean = false
+
+  /** 前景封面卡片宽度：按图片实际比例适配可用区域（上方留 16、下方避让标题 116、左右各 16） */
+  private coverCardWidth(): number {
+    const aspect = this.coverAspect > 0 ? this.coverAspect : 0.7
+    const regionH = this.heroHeight() - 132
+    const regionW = PixState.windowWidth - 32
+    return Math.min(regionW, regionH * aspect)
+  }
+
+  /** 前景封面卡片高度（与宽度同比例，保证不裁切） */
+  private coverCardHeight(): number {
+    const aspect = this.coverAspect > 0 ? this.coverAspect : 0.7
+    return this.coverCardWidth() / aspect
+  }
+
   @Builder
   HeroCoverSection() {
     Stack() {
+      // 背景层：封面同图模糊铺满，营造沉浸氛围
+      // 高度跟随 hero（含标题展开撑开的高度），Cover 自动重新裁切填满，不留空白
       PixivImageComponent({
-        imageUrl: this.vm!.novelInfo?.image_urls?.medium || '',
+        imageUrl: this.vm?.novelInfo?.image_urls?.medium || '',
         imageObjectFit: ImageFit.Cover,
         imageBorder: { radius: 0 }
-      }).width('100%').height(280)
+      })
+        .width('100%').height('100%')
+        .blur(40)
+      // 压暗层：让前景封面与文字更突出
+      Column()
+        .width('100%').height('100%')
+        .backgroundColor('#59000000')
+      // 前景：封面卡片，按实际比例适配不裁切、不贴顶，圆角 + 阴影增加立体感
+      Column() {
+        PixivImageComponent({
+          imageUrl: this.vm?.novelInfo?.image_urls?.medium || '',
+          imageObjectFit: ImageFit.Cover,
+          imageBorder: { radius: 12 },
+          onLoadListener: (w?: number, h?: number) => {
+            if (w !== undefined && h !== undefined && w > 0 && h > 0) {
+              this.coverAspect = w / h
+            }
+          }
+        })
+          .width(this.coverCardWidth())
+          .height(this.coverCardHeight())
+          .borderRadius(12)
+          .shadow({ radius: 24, color: '#66000000', offsetX: 0, offsetY: 8 })
+      }
+      .width('100%')
+      // 封面卡片所在层高度固定为收起态 hero 高度：标题展开撑高 hero 时卡片位置不动
+      .height(this.heroHeight() + frostedBarHeight())
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+      // 封面卡片保持原有位置：顶部内边距补偿顶栏高度（模糊背景蔓延到栏后，卡片不跟上去）
+      .padding({ top: frostedBarHeight() + 16, bottom: 116 })
+      // 标题/作者 + 底部渐变保证可读性
       Column() {
         Blank()
         Column({ space: 8 }) {
-          Text(this.vm!.novelInfo?.title || '')
+          Text(this.vm?.novelInfo?.title || '')
             .fontSize(22)
             .fontWeight(FontWeight.Bold)
             .fontColor(Color.White)
             .textShadow({ radius: 4, color: '#99000000' })
-            .maxLines(2)
+            .maxLines(this.titleExpanded ? 1000000 : 2)
             .width('100%')
+            .onClick(() => {
+              this.titleExpanded = !this.titleExpanded
+              if (!this.titleExpanded) {
+                // 收起：文字瞬间排好（不参与动画），渐变层直接回到收起高度，
+                // hero 高度带 250ms 过渡平滑缩短
+                this.titleExtra = 0
+                this.getUIContext().animateTo({
+                  duration: 250,
+                  curve: Curve.EaseOut,
+                  onFinish: () => {
+                    this.titleAnimating = false
+                  }
+                }, () => {
+                  this.titleAnimating = true
+                  this.titleAnimExtra = 0
+                })
+              }
+              // 展开：只切换 maxLines，文字瞬间排版完成；动画由 onAreaChange 拿到实际高度后启动
+            })
+            // 按标题实际渲染高度计算展开增量，保证 hero 撑开的高度与文字多出的高度一致
+            .onAreaChange((oldArea: Area, newArea: Area) => {
+              const h = Number(newArea.height ?? 0)
+              if (!this.titleExpanded) {
+                // 收起态：动画结束后才记录基准高度，收起过渡中的中间高度不作为基准
+                if (!this.titleAnimating) {
+                  this.titleCollapsedHeight = h
+                  this.titleExtra = 0
+                }
+              } else {
+                // 展开态：渐变标题层立即撑到最终高度（titleExtra），
+                // hero 高度动画过渡过去（titleAnimExtra），差值被 hero 的 clip 裁掉，
+                // 呈现"向下揭示"效果——文字不重排、只是逐步露出来
+                const extra = h > this.titleCollapsedHeight ? h - this.titleCollapsedHeight : 0
+                this.titleExtra = extra
+                this.getUIContext().animateTo({
+                  duration: 250,
+                  curve: Curve.EaseOut,
+                  onFinish: () => {
+                    this.titleAnimating = false
+                  }
+                }, () => {
+                  this.titleAnimating = true
+                  this.titleAnimExtra = extra
+                })
+              }
+            })
           Row({ space: 8 }) {
-            PixivImageComponent({
-              imageUrl: this.vm!.novelInfo?.user?.profile_image_urls?.medium || '',
-              imageObjectFit: ImageFit.Cover,
-              imageBorder: { radius: 10 }
-            }).width(20).height(20)
-            Text(this.vm!.novelInfo?.user?.name || '')
-              .fontSize(14)
-              .fontColor('#CCFFFFFF')
-              .textShadow({ radius: 2, color: '#99000000' })
+            Row({ space: 8 }) {
+              PixivImageComponent({
+                imageUrl: this.vm?.novelInfo?.user?.profile_image_urls?.medium || '',
+                imageObjectFit: ImageFit.Cover,
+                imageBorder: { radius: 14 }
+              }).width(28).height(28)
+              Text(this.vm?.novelInfo?.user?.name || '')
+                .fontSize(14)
+                .fontColor('#CCFFFFFF')
+                .textShadow({ radius: 2, color: '#99000000' })
+            }
+            .onClick(() => {
+              const userId = this.vm?.novelInfo?.user?.id;
+              if (userId) {
+                const params: UserDetailParams = { id: userId, worksType: 'novel' };
+                PixState.pushPage('user_detail', params, true);
+              }
+            })
             Blank()
             Text(this.vm!.estimatedReadTime)
               .fontSize(12)
@@ -208,93 +396,118 @@ struct NovelDetail {
         }.width('100%').padding({ left: 16, right: 16, bottom: 16 })
       }
       .width('100%')
-      .height('100%')
+      // 渐变标题层用最终值撑开（不参与动画）：展开瞬间文字已排好在最终位置，
+      // 超出 hero 动画高度的部分被 hero 的 clip 裁掉
+      .height(this.heroHeight() + frostedBarHeight() + this.titleExtra)
       .linearGradient({ direction: GradientDirection.Bottom, colors: [['#00000000', 0.4], ['#CC000000', 1.0]] })
-    }.width('100%').height(280)
+    }
+    .width('100%')
+    // hero 顶到屏幕顶端（模糊背景蔓延到磨砂顶栏后）；高度用动画值 titleAnimExtra 平滑过渡，
+    // 渐变标题层先行撑开的差值被 clip 裁掉，实现"向下揭示"展开效果
+    .height(this.heroHeight() + frostedBarHeight() + this.titleAnimExtra)
+    .clip(true)
+    // 关键：子元素顶部对齐（Stack 默认居中会把固定高度的封面卡片层往下顶）
+    .alignContent(Alignment.Top)
   }
   // 书籍状态
   @Builder
   StatsRow() {
-    Row({ space: 20 }) {
-      // 字数
-      Row({ space: 4 }) {
-        SymbolGlyph($r('sys.symbol.doc_text'))
-          .fontSize(16)
-          .fontColor([$r('sys.color.font_tertiary')]);
-        Text(this.vm!.formatWordCount(this.vm!.novelInfo?.text_length || 0))
-          .fontSize(13)
-          .fontColor($r('sys.color.font_tertiary'))
-      }
-      // 收藏数
-      Row({ space: 4 }) {
-        SymbolGlyph($r('sys.symbol.heart'))
-          .fontSize(16)
-          .fontColor([$r('sys.color.font_tertiary')]);
-        Text(`${this.vm!.novelInfo?.total_bookmarks || 0}`)
-          .fontSize(13)
-          .fontColor($r('sys.color.font_tertiary'))
-      }
-      // 浏览量
-      Row({ space: 4 }) {
-        SymbolGlyph($r('sys.symbol.eye'))
-          .fontSize(16)
-          .fontColor([$r('sys.color.font_tertiary')]);
-        Text(`${this.vm!.novelInfo?.total_view || 0}`)
-          .fontSize(13)
-          .fontColor($r('sys.color.font_tertiary'))
-      }
-      // 评论区
-      if ((this.vm!.novelInfo?.total_comments ?? 0) > 0) {
+    Column({ space: 8 }) {
+      // 数据统计行：字数 / 收藏 / 浏览 / 评论
+      Row({ space: 16 }) {
+        // 字数
         Row({ space: 4 }) {
-          SymbolGlyph($r('sys.symbol.ellipsis_message_1'))
+          SymbolGlyph($r('sys.symbol.doc_text'))
             .fontSize(16)
             .fontColor([$r('sys.color.font_tertiary')]);
-          Text(`${this.vm!.novelInfo?.total_comments}`)
+          Text(this.vm!.formatWordCount(this.vm?.novelInfo?.text_length || 0))
             .fontSize(13)
             .fontColor($r('sys.color.font_tertiary'))
         }
+        // 收藏数
+        Row({ space: 4 }) {
+          SymbolGlyph($r('sys.symbol.heart'))
+            .fontSize(16)
+            .fontColor([$r('sys.color.font_tertiary')]);
+          Text(`${this.vm?.novelInfo?.total_bookmarks || 0}`)
+            .fontSize(13)
+            .fontColor($r('sys.color.font_tertiary'))
+        }
+        // 浏览量
+        Row({ space: 4 }) {
+          SymbolGlyph($r('sys.symbol.eye'))
+            .fontSize(16)
+            .fontColor([$r('sys.color.font_tertiary')]);
+          Text(`${this.vm?.novelInfo?.total_view || 0}`)
+            .fontSize(13)
+            .fontColor($r('sys.color.font_tertiary'))
+        }
+        // 评论区
+        if ((this.vm?.novelInfo?.total_comments ?? 0) > 0) {
+          Row({ space: 4 }) {
+            SymbolGlyph($r('sys.symbol.ellipsis_message_1'))
+              .fontSize(16)
+              .fontColor([$r('sys.color.font_tertiary')]);
+            Text(`${this.vm?.novelInfo?.total_comments}`)
+              .fontSize(13)
+              .fontColor($r('sys.color.font_tertiary'))
+          }
+        }
       }
-      Blank()
-      // AI标识
-      if (this.vm!.novelInfo?.novel_ai_type === 2) {
-        Text($r('app.string.ai_assisted'))
-          .fontSize(11)
-          .fontColor($r('sys.color.font_tertiary'))
-          .padding({
-            left: 6,
-            right: 6,
-            top: 2,
-            bottom: 2
-          })
-          .borderRadius(4)
-          .backgroundColor('#18007DFF')
-      } else if (this.vm!.novelInfo?.novel_ai_type === 3) {
-        Text($r('app.string.ai_generated'))
-          .fontSize(11)
-          .fontColor($r('sys.color.font_tertiary'))
-          .padding({
-            left: 6,
-            right: 6,
-            top: 2,
-            bottom: 2
-          })
-          .borderRadius(4)
-          .backgroundColor('#18007DFF')
+      .width('100%')
+      // 元信息行：发布时间居左，AI / R-18 标识居右
+      Row({ space: 8 }) {
+        Row({ space: 4 }) {
+          SymbolGlyph($r('sys.symbol.calendar'))
+            .fontSize(16)
+            .fontColor([$r('sys.color.font_tertiary')]);
+          Text(this.vm!.formatDate(this.vm?.novelInfo?.create_date))
+            .fontSize(13)
+            .fontColor($r('sys.color.font_tertiary'))
+        }
+        Blank()
+        // AI标识
+        if (this.vm?.novelInfo?.novel_ai_type === 2) {
+          Text($r('app.string.ai_assisted'))
+            .fontSize(11)
+            .fontColor($r('sys.color.font_tertiary'))
+            .padding({
+              left: 6,
+              right: 6,
+              top: 2,
+              bottom: 2
+            })
+            .borderRadius(4)
+            .backgroundColor('#18007DFF')
+        } else if (this.vm?.novelInfo?.novel_ai_type === 3) {
+          Text($r('app.string.ai_generated'))
+            .fontSize(11)
+            .fontColor($r('sys.color.font_tertiary'))
+            .padding({
+              left: 6,
+              right: 6,
+              top: 2,
+              bottom: 2
+            })
+            .borderRadius(4)
+            .backgroundColor('#18007DFF')
+        }
+        if (this.vm?.novelInfo?.x_restrict !== 0) {
+          Text('R-18')
+            .fontSize(12)
+            .fontColor(Color.Red)
+            .fontWeight(FontWeight.Bold)
+            .padding({
+              left: 6,
+              right: 6,
+              top: 2,
+              bottom: 2
+            })
+            .borderRadius(4)
+            .backgroundColor('#33FF0000')
+        }
       }
-      if (this.vm!.novelInfo?.x_restrict !== 0) {
-        Text('R-18')
-          .fontSize(12)
-          .fontColor(Color.Red)
-          .fontWeight(FontWeight.Bold)
-          .padding({
-            left: 6,
-            right: 6,
-            top: 2,
-            bottom: 2
-          })
-          .borderRadius(4)
-          .backgroundColor('#33FF0000')
-      }
+      .width('100%')
     }
     .width('100%')
   }
@@ -302,14 +515,14 @@ struct NovelDetail {
   @Builder
   TagsSection() {
     Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-      ForEach(this.vm!.novelInfo?.tags || [], (tag: PixivTag) => {
+      ForEach(this.vm?.novelInfo?.tags || [], (tag: PixivTag) => {
         Row({ space: 4 }) {
           Text(`#${tag.name}`)
             .fontSize(13)
             .fontColor(PixState.currentThemeColor)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (tag.translated_name && tag.translated_name !== tag.name) {
+          if (appSettings.show_tag_translation && tag.translated_name && tag.translated_name !== tag.name) {
             Text(tag.translated_name)
               .fontSize(11)
               .maxLines(1)
@@ -332,12 +545,65 @@ struct NovelDetail {
   // 简介
   @Builder
   CaptionSection() {
-    Text(this.vm!.novelInfo?.caption || $r('app.string.no_caption'))
-      .fontSize(14)
-      .fontColor($r('sys.color.font_secondary'))
-      .maxLines(5)
-      .textOverflow({ overflow: TextOverflow.Ellipsis })
-      .width('100%')
+    Column() {
+      Text(this.stripHtml(this.vm?.novelInfo?.caption ?? '') || $r('app.string.no_caption'))
+        .fontSize(14)
+        .fontColor($r('sys.color.font_secondary'))
+        .maxLines(this.captionExpanded ? 100000 : 5)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+        .onAreaChange((_oldArea: Area, newArea: Area) => {
+          this.checkCaptionTruncate(Number(newArea.width));
+        })
+      if (this.captionTruncated) {
+        Text(this.captionExpanded ? $r('app.string.caption_collapse') : $r('app.string.caption_expand'))
+          .fontSize(13)
+          .fontColor(PixState.currentThemeColor)
+          .margin({ top: 6 })
+          .onClick(() => {
+            this.captionExpanded = !this.captionExpanded;
+          })
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  /** 清洗简介 HTML：br 转换行、去标签、还原实体 */
+  private stripHtml(html: string): string {
+    return html
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&amp;/g, '&')
+      .trim();
+  }
+
+  /** 对比 5 行截断高度与完整高度，判断简介是否被截断（官方 FAQ 方案） */
+  private checkCaptionTruncate(width: number): void {
+    const caption = this.stripHtml(this.vm?.novelInfo?.caption ?? '');
+    if (!caption || width <= 0) {
+      this.captionTruncated = false;
+      return;
+    }
+    const measure = this.getUIContext().getMeasureUtils();
+    const clamped = measure.measureTextSize({
+      textContent: caption,
+      constraintWidth: width,
+      fontSize: 14,
+      overflow: TextOverflow.Ellipsis,
+      maxLines: 5
+    });
+    const full = measure.measureTextSize({
+      textContent: caption + ' ',
+      constraintWidth: width,
+      fontSize: 14,
+      overflow: TextOverflow.Ellipsis,
+      maxLines: 1000000
+    });
+    this.captionTruncated = Number(full.height ?? 0) > Number(clamped.height ?? 0);
   }
   // 作品系列
   @Builder
@@ -346,7 +612,7 @@ struct NovelDetail {
       Column({ space: 4 }) {
         Text($r('app.string.series_works')).fontSize(12)
           .fontColor($r('sys.color.font_tertiary'));
-        Text(this.vm!.novelInfo?.series?.title || '')
+        Text(this.vm?.novelInfo?.series?.title || '')
           .fontSize(15)
           .fontColor($r('sys.color.font_primary'))
           .fontWeight(FontWeight.Medium)
@@ -381,8 +647,8 @@ struct NovelDetail {
         Text($r('app.string.check_out_comments')).fontSize(16)
       }
       Blank()
-      if ((this.vm!.novelInfo?.total_comments ?? 0) > 0) {
-        Text(`${this.vm!.novelInfo?.total_comments}`)
+      if ((this.vm?.novelInfo?.total_comments ?? 0) > 0) {
+        Text(`${this.vm?.novelInfo?.total_comments}`)
           .fontSize(13)
           .fontColor($r('sys.color.font_tertiary'))
           .margin({ right: 4 })
@@ -404,8 +670,8 @@ struct NovelDetail {
   TextPreviewSection() {
     Column({ space: 12 }) {
       Text() {
-        if (this.vm!.novelText) {
-          Span(this.vm!.novelText.substring(0, 200) + '...')
+        if (this.vm?.novelPreviewText) {
+          Span(this.vm!.novelPreviewText + '...')
         } else {
           Span($r('app.string.content_loading'))
           Span('...')
@@ -461,8 +727,8 @@ struct NovelDetail {
     Stack() {
       if (this.vm!.isTextLoading) {
         this.LoadingView($r('app.string.content_loading'))
-      } else if (this.vm!.readingMode === 'webview') {
-        this.WebReader()
+      } else if (this.vm!.flipMode !== 'scroll') {
+        this.PagedReader()
       } else if (this.vm!.novelText) {
         this.NativeReader()
       } else {
@@ -487,10 +753,51 @@ struct NovelDetail {
         .justifyContent(FlexAlign.Center)
       }
 
+      // 滚动模式页眉（工具栏隐藏时悬浮展示：视口顶端所在章题/小说标题）
+      if (this.vm!.readingMode === 'native' && this.vm!.flipMode === 'scroll'
+        && !this.showReadingBars && this.vm!.hasTextLoaded && !this.vm!.isTextLoading) {
+        // 容器几何与分页眉页槽位完全一致（headerZoneVp = max(topRectHeight, 32) + 20），
+        // Row 底对齐 + 底边距 4，两种模式视觉统一
+        Column() {
+          Row() {
+            Text(this.scrollHeaderTitle)
+              .fontSize(12)
+              .fontColor(getThemeConfig(UISettings.reading_color_mode).subtext)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .height('100%')
+          .padding({ left: 16, right: 16, bottom: 4 })
+          .alignItems(VerticalAlign.Bottom)
+        }
+        .width('100%')
+        .height(this.scrollHeaderZoneVp)
+        .position({ x: 0, y: 0 })
+      }
+
+      // 滚动模式底部信息栏（工具栏隐藏时悬浮展示：时钟 + 百分比 + 电量）
+      if (this.vm!.readingMode === 'native' && this.vm!.flipMode === 'scroll'
+        && !this.showReadingBars && this.vm!.hasTextLoaded && !this.vm!.isTextLoading) {
+        // 容器几何与分页眉脚槽位完全一致（footerZoneVp = bottomRectHeight + 32），
+        // ReadingFooter 填满容器垂直居中，两种模式视觉统一
+        Column() {
+          ReadingFooter({
+            centerText: `${this.computeReadPercent()}%`,
+            fontColor: getThemeConfig(UISettings.reading_color_mode).subtext,
+          })
+        }
+        .width('100%')
+        .height(PixState.bottomRectHeight + 32)
+        .position({ x: 0, y: '100%' })
+        .translate({ y: '-100%' })
+      }
+
       if (this.showReadingBars) {
         this.ReadingTopBar()
         // 只要属于系列就显示翻页底栏，prev 不可读时按钮置灰
-        if (this.vm!.isInSeries) {
+        if (this.vm?.isInSeries) {
           this.ReadingBottomBar()
         }
       }
@@ -502,51 +809,184 @@ struct NovelDetail {
       if (!this.vm!.isTextLoading && this.vm!.novelText) {
         toastUtil.animateTo({ duration: 200 }, () => {
           this.showReadingBars = !this.showReadingBars;
+          this.syncVolumeKeyPaging();
         });
+        // 顶部留白随工具栏显隐变化，动画结束后重算滚动页眉章题
+        setTimeout(() => {
+          this.updateScrollHeaderTitle(true);
+        }, 250);
+      }
+    })
+    .bindSheet(this.showReadingSheet!!, this.ReadingSheetBuilder(), {
+      height: this.readingSheetKind === 'settings' ? '62%' : '55%',
+      dragBar: true,
+      onDisappear: () => {
+        this.showReadingSheet = false;
+        this.syncVolumeKeyPaging();
       }
     })
   }
-  // web阅读器
+  // 阅读半模态内容（同一 Sheet 挂载点，按类型切换设置面板/书签列表）
   @Builder
-  WebReader() {
-    Web({ src: '', controller: this.webController })
-      .width('100%')
-      .height('100%')
-      .backgroundColor(getThemeConfig(UISettings.reading_color_mode).bg)
-      .javaScriptAccess(true)
-      .domStorageAccess(true)
-      .mixedMode(MixedMode.All)
-      .onlineImageAccess(true)
-      .zoomAccess(true)
-      .textZoomAtio(100)
-      .onControllerAttached(() => {
-        try {
-          // 直连桥：Pixiv 域名（ECH/COMPAT 模式）接管 WebView 网络层
-          installWebSchemeHandler(this.webController);
-        } catch (error) {
-          logger.error(`install scheme handler failed: ${JSON.stringify(error)}`);
-        }
-        this.loadWebContent();
+  ReadingSheetBuilder() {
+    if (this.readingSheetKind === 'settings') {
+      this.ReadingSettingsPanel()
+    } else {
+      this.BookmarkListSheetBuilder()
+    }
+  }
+  // 分页阅读器（横滑/覆盖/仿真翻页，FQHouse 引擎）
+  @Builder
+  PagedReader() {
+    if (this.pagedLayout !== null && this.pagedLayout.pages.length > 0 && this.pagedMetrics !== null) {
+      FqReaderFlip({
+        flipMode: this.flipModeNumber(),
+        snapshotPrefix: `pix_novel_${this.novelId}`,
+        hasPrev: this.pageIndex > 0,
+        hasNext: this.pageIndex < this.pagedLayout.pages.length - 1,
+        headerZoneVp: this.pagedMetrics.headerZoneVp,
+        footerZoneVp: this.pagedMetrics.footerZoneVp,
+        pageBgColor: getThemeConfig(UISettings.reading_color_mode).bg,
+        tapBlocked: this.showReadingBars,
+        pageRenderer: (slot: number): void => {
+          this.renderPageSlot(slot)
+        },
+        headerRenderer: (slot: number): void => {
+          this.renderHeaderSlot(slot)
+        },
+        footerRenderer: (slot: number): void => {
+          this.renderFooterSlot(slot)
+        },
+        ribbonRenderer: (_slot: number): void => {
+        },
+        onTurn: (isNext: boolean): void => {
+          this.onPageTurned(isNext)
+        },
+        canTurn: (isNext: boolean): boolean => this.canPageTurn(isNext),
+        onMenuTap: (): void => {
+          if (!this.vm!.isTextLoading && this.vm!.novelText) {
+            toastUtil.animateTo({ duration: 200 }, () => {
+              this.showReadingBars = !this.showReadingBars;
+              this.syncVolumeKeyPaging();
+            });
+          }
+        },
+        turnController: this.turnController,
       })
+    } else {
+      this.LoadingView($r('app.string.content_loading'))
+    }
+  }
+  // 分页槽位：正文画布
+  @Builder
+  renderPageSlot(slot: number) {
+    FqPageCanvas({
+      page: this.pageForSlot(slot),
+      metrics: this.pagedMetrics!,
+      fontColor: getThemeConfig(UISettings.reading_color_mode).text,
+      pageBgColor: getThemeConfig(UISettings.reading_color_mode).bg,
+      fontFamily: '',
+      highlightParaIndex: -1,
+      highlightColor: Color.Transparent,
+      imageResolver: (paraIndex: number): string => this.imageOfPara(paraIndex),
+      emojiStore: this.vm !== null ? this.vm.emojiBitmaps : null,
+      emojiNamesResolver: (paraIndex: number): string[] => this.emojiNamesOfPara(paraIndex),
+      jumpResolver: (paraIndex: number): number => this.jumpTargetOfPara(paraIndex),
+      linkColor: getThemeConfig(UISettings.reading_color_mode).accent,
+      onJumpTap: (targetPara: number): void => {
+        this.jumpPagedToPara(targetPara);
+      },
+    })
+  }
+  // 分页槽位：眉页（当前章题/小说标题）
+  @Builder
+  renderHeaderSlot(slot: number) {
+    Row() {
+      Text(this.pageHeaderTitle(slot))
+        .fontSize(12)
+        .fontColor(getThemeConfig(UISettings.reading_color_mode).subtext)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 16, right: 16, bottom: 4 })
+    .alignItems(VerticalAlign.Bottom)
+  }
+  // 分页槽位：眉脚（时钟 + 页码 · 百分比 + 电量）
+  @Builder
+  renderFooterSlot(slot: number) {
+    ReadingFooter({
+      centerText: this.pageFooterText(slot),
+      fontColor: getThemeConfig(UISettings.reading_color_mode).subtext,
+    })
   }
   // 原生阅读器
   @Builder
   NativeReader() {
     Scroll(this.scroller) {
       Column() {
-        // 顶部留白
-        Blank().height(this.showReadingBars ? (PixState.topRectHeight + 52) : PixState.topRectHeight)
+        // 顶部留白：工具栏隐藏时预留眉区 + 正文顶边距（捕获快照 + contentTopVp，与分页一致），文字不钻页眉
+        Blank().height(this.showReadingBars
+          ? (PixState.topRectHeight + 52)
+          : (this.scrollHeaderZoneVp + 8))
         // 正文区域
         Column({ space: 0 }) {
-          ForEach(this.getParagraphs(), (paragraph: string) => {
-            Text(paragraph)
-              .fontSize(this.vm!.fontSize)
-              .lineHeight(this.vm!.fontSize * this.vm!.lineHeight)
-              .fontColor(getThemeConfig(UISettings.reading_color_mode).text)
-              .width('100%')
-              .textIndent(this.vm!.fontSize * 2)
-              .margin({ bottom: this.vm!.fontSize * 0.3 })
-          })
+          ForEach(this.vm!.paragraphs, (paragraph: NovelParagraph, idx: number) => {
+            if (paragraph.kind === 'image') {
+              // 插图段：[pixivimage:]/[uploadedimage:]（加载后按真实宽高比修正）
+              NovelImageView({ url: paragraph.imageUrl })
+                .width('100%')
+                .margin({ top: this.vm!.fontSize * 0.5, bottom: this.vm!.fontSize * 0.5 })
+                .id(`np_${idx}`)
+            } else if (paragraph.kind === 'jump') {
+              // 页内跳转段：[jump:N]（主题色整行可点，点击滚动到目标段）
+              Text(paragraph.text)
+                .fontSize(this.vm!.fontSize)
+                .lineHeight(this.vm!.fontSize * this.vm!.lineHeight)
+                .fontColor(getThemeConfig(UISettings.reading_color_mode).accent)
+                .width('100%')
+                .textIndent(this.vm!.fontSize * 2)
+                .margin({ bottom: this.vm!.fontSize * 0.3 })
+                .id(`np_${idx}`)
+                .onClick(() => {
+                  this.jumpScrollTo(paragraph.jumpTargetPara);
+                })
+            } else if (paragraph.isTitle) {
+              Text(paragraph.text)
+                .fontSize(this.vm!.fontSize + 4)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(getThemeConfig(UISettings.reading_color_mode).text)
+                .width('100%')
+                .margin({ top: this.vm!.fontSize * 0.9, bottom: this.vm!.fontSize * 0.5 })
+                .id(`np_${idx}`)
+            } else if (paragraph.emojiSpans.length > 0) {
+              // 行内表情段：[pixivemoji] PUA 占位符切分 Span/ImageSpan 混排
+              NovelEmojiText({
+                text: paragraph.text,
+                fontSizeFp: this.vm!.fontSize,
+                lineHeightFp: this.vm!.fontSize * this.vm!.lineHeight,
+                fontColor: getThemeConfig(UISettings.reading_color_mode).text,
+                textIndentFp: this.vm!.fontSize * 2,
+                emojiNames: paragraph.emojiSpans.map((span: NovelEmojiSpan): string => span.name),
+                emojiStore: this.vm!.emojiBitmaps,
+              })
+                .width('100%')
+                .margin({ bottom: this.vm!.fontSize * 0.3 })
+                .id(`np_${idx}`)
+            } else {
+              Text(paragraph.text)
+                .fontSize(this.vm!.fontSize)
+                .lineHeight(this.vm!.fontSize * this.vm!.lineHeight)
+                .fontColor(getThemeConfig(UISettings.reading_color_mode).text)
+                .width('100%')
+                .textIndent(this.vm!.fontSize * 2)
+                .margin({ bottom: this.vm!.fontSize * 0.3 })
+                .id(`np_${idx}`)
+            }
+          }, (paragraph: NovelParagraph): string =>
+            `${paragraph.kind}_${paragraph.isTitle ? 1 : 0}_${paragraph.text}_${paragraph.imageUrl}_${paragraph.emojiSpans.length}_${paragraph.jumpTargetPara}`)
         }
         .width('100%')
         .padding({ left: 20, right: 20 })
@@ -560,11 +1000,13 @@ struct NovelDetail {
     }
     .width('100%')
     .height('100%')
+    .id('novel_scroll_root')
     .onAreaChange((_oldValue: Area, newValue: Area) => {
       this.viewportHeight = Number(newValue.height);
     })
     .onDidScroll((_scrollOffset: number, _scrollState: ScrollState) => {
       this.trackProgress();
+      this.updateScrollHeaderTitle();
     })
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
@@ -583,11 +1025,11 @@ struct NovelDetail {
       .onClick(() => {
         this.saveCurrentProgress();
         this.isReadingMode = false;
-        this.htmlLoaded = false;
+        FqVolumeKeyPaging.disable();
       })
 
       Blank()
-      Text(this.vm!.novelInfo?.title || '')
+      Text(this.vm?.novelInfo?.title || '')
         .fontSize(15)
         .fontColor($r('sys.color.font_primary'))
         .maxLines(1)
@@ -596,15 +1038,57 @@ struct NovelDetail {
         .textAlign(TextAlign.Center)
         .padding({ left: 8, right: 8 })
       Blank()
+      // 导出菜单（TXT / EPUB）
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.circle_and_arrow_down'))
+          .fontSize(22)
+          .fontColor([$r('sys.color.font_primary')])
+      }
+      .width(40)
+      .height(40)
+      .backgroundColor($r('sys.color.button_background_color_transparent'))
+      .bindMenu([
+        {
+          value: $r('app.string.export_txt'),
+          action: () => {
+            this.saveNovelTxt();
+          }
+        },
+        {
+          value: $r('app.string.export_epub'),
+          action: () => {
+            this.saveNovelEpub();
+          }
+        }
+      ])
+
       Button({ type: ButtonType.Circle }) {
         SymbolGlyph($r('sys.symbol.ellipsis_message_1'))
           .fontSize(24)
           .fontColor([$r('sys.color.font_primary')])
       }.width(40).height(40)
       .backgroundColor($r('sys.color.button_background_color_transparent'))
+      .margin({ left: 8 })
       .onClick(() => {
         this.showCommentPanel = true
+        this.syncVolumeKeyPaging()
       })
+
+      // 书签（仅分页模式提供）
+      if (this.vm && this.vm.flipMode !== 'scroll' && this.vm.readingMode === 'native') {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.bookmark'))
+            .fontSize(22)
+            .fontColor([$r('sys.color.font_primary')])
+        }
+        .width(40)
+        .height(40)
+        .backgroundColor($r('sys.color.button_background_color_transparent'))
+        .margin({ left: 8 })
+        .onClick(() => {
+          this.openBookmarkSheet()
+        })
+      }
 
       Button({ type: ButtonType.Circle }) {
         SymbolGlyph($r('sys.symbol.text_badge_questionmark'))
@@ -616,7 +1100,8 @@ struct NovelDetail {
       .backgroundColor($r('sys.color.button_background_color_transparent'))
       .margin({ left: 8 })
       .onClick(() => {
-        this.showReadingSettings = true
+        this.readingSheetKind = 'settings'
+        this.showReadingSheet = true
       })
     }
     .width('100%')
@@ -678,17 +1163,33 @@ struct NovelDetail {
           .fontWeight(FontWeight.Bold)
       }.width('100%')
 
-      // 阅读模式：原生 / 网页
+      // 翻页模式：滚动 / 横滑 / 覆盖 / 仿真
       Column({ space: 12 }) {
-        Text('阅读模式').fontSize(15).fontColor($r('sys.color.font_secondary')).width('100%')
+        Text($r('app.string.reading_flip_mode_label')).fontSize(15).fontColor($r('sys.color.font_secondary')).width('100%')
         Row({ space: 8 }) {
-          this.ReadingModeButton('native', '原生渲染')
-          this.ReadingModeButton('webview', '网页渲染')
+          this.FlipModeButton('scroll', $r('app.string.reading_flip_scroll'))
+          this.FlipModeButton('slide', $r('app.string.reading_flip_slide'))
+          this.FlipModeButton('cover', $r('app.string.reading_flip_cover'))
+          this.FlipModeButton('simulation', $r('app.string.reading_flip_simulation'))
         }
       }
 
+      // 音量键翻页开关（分页模式，默认关）
+      Row() {
+        Text($r('app.string.reading_volume_paging'))
+          .fontSize(15)
+          .fontColor($r('sys.color.font_secondary'))
+          .layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: UISettings.reading_volume_paging })
+          .selectedColor(PixState.currentThemeColor)
+          .onChange((isOn: boolean) => {
+            UISettings.reading_volume_paging = isOn;
+            this.syncVolumeKeyPaging();
+          })
+      }.width('100%')
+
       Column({ space: 12 }) {
-        Text('字号').fontSize(15).fontColor($r('sys.color.font_secondary')).width('100%')
+        Text($r('app.string.reading_font_size')).fontSize(15).fontColor($r('sys.color.font_secondary')).width('100%')
         Row({ space: 16 }) {
           Text('A').fontSize(14).fontColor($r('sys.color.font_secondary'))
           Slider({
@@ -704,10 +1205,7 @@ struct NovelDetail {
             .onChange((value: number) => {
               if (this.vm) {
                 this.vm.setFontSize(Math.round(value));
-                this.htmlLoaded = false;
-                if (this.vm.readingMode == 'webview') {
-                  this.loadWebContent();
-                }
+                this.repaginate();
               }
             })
           Text('A').fontSize(22).fontWeight(FontWeight.Bold).fontColor($r('sys.color.font_secondary'))
@@ -721,7 +1219,7 @@ struct NovelDetail {
       }
 
       Column({ space: 12 }) {
-        Text('行间距').fontSize(15).fontColor($r('sys.color.font_secondary')).width('100%')
+        Text($r('app.string.reading_line_spacing')).fontSize(15).fontColor($r('sys.color.font_secondary')).width('100%')
         Row({ space: 8 }) {
           ForEach([1.5, 1.8, 2.0, 2.5, 3.0], (lh: number) => {
             Column() {
@@ -738,10 +1236,7 @@ struct NovelDetail {
             .onClick(() => {
               if (this.vm) {
                 this.vm.setLineHeight(lh);
-                this.htmlLoaded = false;
-                if (this.vm.readingMode == 'webview') {
-                  this.loadWebContent();
-                }
+                this.repaginate();
               }
             })
           })
@@ -749,42 +1244,44 @@ struct NovelDetail {
       }
 
       Column({ space: 12 }) {
-        Text('阅读主题').fontSize(15).fontColor($r('sys.color.font_secondary')).width('100%')
+        Text($r('app.string.reading_theme_label')).fontSize(15).fontColor($r('sys.color.font_secondary')).width('100%')
         Row({ space: 12 }) {
-          this.ThemeButton('light', '☀️ 日间', '#FFFFFF', '#333333')
-          this.ThemeButton('sepia', '🌿 护眼', '#FBF5E5', '#5B4640')
-          this.ThemeButton('dark', '🌙 夜间', '#1A1A2E', '#E0E0E0')
+          this.ThemeButton('light', $r('app.string.theme_light'), '#FFFFFF', '#333333')
+          this.ThemeButton('sepia', $r('app.string.theme_sepia'), '#FBF5E5', '#5B4640')
+          this.ThemeButton('dark', $r('app.string.theme_dark'), '#1A1A2E', '#E0E0E0')
         }
       }
     }.padding(24).width('100%')
   }
 
-  // 阅读模式按钮
+  // 翻页模式按钮
   @Builder
-  ReadingModeButton(mode: string, label: string) {
+  FlipModeButton(mode: ReadingFlipMode, label: ResourceStr) {
     Column() {
       Text(label)
-        .fontSize(14)
-        .fontColor(this.vm!.readingMode === mode ? Color.White : $r('sys.color.font_primary'))
+        .fontSize(13)
+        .fontColor(this.vm!.flipMode === mode ? Color.White : $r('sys.color.font_primary'))
     }
     .height(40)
     .layoutWeight(1)
     .justifyContent(FlexAlign.Center)
     .borderRadius(14)
-    .backgroundColor(this.vm!.readingMode === mode ? PixState.currentThemeColor : $r('sys.color.ohos_id_color_hover'))
+    .backgroundColor(this.vm!.flipMode === mode ? PixState.currentThemeColor : $r('sys.color.ohos_id_color_hover'))
     .onClick(() => {
-      if (this.vm) {
-        this.vm.setReadingMode(mode === 'webview' ? 'webview' : 'native');
-        this.htmlLoaded = false;
-        if (this.vm.readingMode == 'webview') {
-          this.loadWebContent();
+      if (this.vm && this.vm.flipMode !== mode) {
+        this.vm.setFlipMode(mode);
+        if (mode !== 'scroll' && this.vm.readingMode === 'native') {
+          // 切入分页模式：重排并按已存位置恢复页码
+          this.repaginate();
+          this.tryRestorePagedProgress();
         }
+        this.syncVolumeKeyPaging();
       }
     })
   }
   // 主题按钮
   @Builder
-  ThemeButton(theme: string, label: string, bgColor: ResourceColor, textColor: ResourceColor) {
+  ThemeButton(theme: string, label: ResourceStr, bgColor: ResourceColor, textColor: ResourceColor) {
     Column() {
       Text(label)
         .fontSize(14)
@@ -799,10 +1296,6 @@ struct NovelDetail {
     .onClick(() => {
       if (this.vm) {
         UISettings.reading_color_mode = theme as ReadingTheme;
-        this.htmlLoaded = false;
-        if (this.vm.readingMode == 'webview') {
-          this.loadWebContent();
-        }
       }
     })
   }
@@ -818,6 +1311,8 @@ struct NovelDetail {
     if (!this.vm) {
       return;
     }
+    // 状态栏可见时捕获眉区高（与分页 buildMetrics 同源同时机）
+    this.scrollHeaderZoneVp = Math.max(PixState.topRectHeight, 32) + 20;
     if (!this.vm.hasTextLoaded) {
       this.vm.isTextLoading = true;
     }
@@ -829,11 +1324,16 @@ struct NovelDetail {
       await this.vm.fetchNovelContent();
     }
     this.tryRestoreProgress();
+    this.syncVolumeKeyPaging();
+    // 布局稳定后计算滚动模式页眉章题（恢复进度 scrollTo 400ms 之后）
+    setTimeout(() => {
+      this.updateScrollHeaderTitle(true);
+    }, 450);
   }
 
   /** 滚动中节流保存阅读进度（每变化 3% 保存一次） */
   private trackProgress(): void {
-    if (!this.vm || this.vm.readingMode !== 'native' || this.vm.isTextLoading) return;
+    if (!this.isReadingMode || !this.vm || this.vm.readingMode !== 'native' || this.vm.isTextLoading) return;
     const percent = this.computeReadPercent();
     if (percent < 0) return;
     if (Math.abs(percent - this.lastSavedPercent) < 3) return;
@@ -843,7 +1343,14 @@ struct NovelDetail {
 
   /** 立即保存当前阅读进度（退出阅读/离开页面时调用） */
   private saveCurrentProgress(): void {
-    if (!this.vm || this.vm.readingMode !== 'native' || !this.vm.hasTextLoaded) return;
+    if (!this.isReadingMode || !this.vm || this.vm.readingMode !== 'native' || !this.vm.hasTextLoaded) return;
+    // 分页模式：保存精确位置 + 百分比
+    if (this.vm.flipMode !== 'scroll') {
+      if (this.pagedLayout !== null && this.pagedLayout.pages.length > 0) {
+        this.persistPagedProgress();
+      }
+      return;
+    }
     const percent = this.computeReadPercent();
     if (percent >= 0) {
       this.vm.saveProgress(percent);
@@ -855,34 +1362,681 @@ struct NovelDetail {
   private computeReadPercent(): number {
     const scrollable = this.contentHeight - this.viewportHeight;
     if (scrollable <= 0) return -1;
-    const yOffset = this.scroller.currentOffset().yOffset;
-    return Math.min(100, Math.max(0, Math.round((yOffset / scrollable) * 100)));
+    // 阅读 UI 卸载后 Scroller 已解绑，currentOffset() 可能返回 undefined
+    const offset = this.scroller.currentOffset();
+    if (!offset) return -1;
+    return Math.min(100, Math.max(0, Math.round((offset.yOffset / scrollable) * 100)));
   }
 
-  /** 恢复上次阅读位置（原生模式，进度 5%~99% 之间才恢复） */
+  /** 滚动模式页眉标题：视口顶端所在章题（最近一个 [chapter:]），否则小说标题（与分页眉页同源） */
+  private updateScrollHeaderTitle(force: boolean = false): void {
+    const vm = this.vm;
+    if (vm === null || vm.readingMode !== 'native' || vm.flipMode !== 'scroll'
+      || !vm.hasTextLoaded || vm.isTextLoading) {
+      return;
+    }
+    const now: number = Date.now();
+    if (!force && now - this.lastHeaderRefreshMs < 200) {
+      return;
+    }
+    this.lastHeaderRefreshMs = now;
+    // 只查询章题段（数量少），取全局 Y 已进入眉区下沿的最后一个章题
+    const threshold: number = this.scrollHeaderZoneVp;
+    let result: string = vm.novelInfo?.title ?? '';
+    for (let i: number = 0; i < vm.paragraphs.length; i++) {
+      if (!vm.paragraphs[i].isTitle) {
+        continue;
+      }
+      try {
+        const rect = this.getUIContext().getComponentUtils().getRectangleById(`np_${i}`);
+        if (rect.windowOffset.y <= threshold) {
+          result = vm.paragraphs[i].text;
+        } else {
+          break;
+        }
+      } catch (e) {
+        break;
+      }
+    }
+    this.scrollHeaderTitle = result;
+  }
+
+  /** 恢复上次阅读位置（原生模式：分页模式恢复精确位置/页码，滚动模式恢复百分比） */
   private tryRestoreProgress(): void {
     if (!this.vm || this.vm.readingMode !== 'native') return;
+    if (this.vm.flipMode !== 'scroll') {
+      this.tryRestorePagedProgress();
+      return;
+    }
     const saved = this.vm.savedProgress;
     if (saved < 5 || saved >= 100) return;
     // 等待正文布局完成后恢复
     setTimeout(() => {
+      if (!this.isReadingMode || !this.vm || this.vm.readingMode !== 'native') return;
       const scrollable = this.contentHeight - this.viewportHeight;
       if (scrollable <= 0) return;
-      this.scroller.scrollTo({ xOffset: 0, yOffset: scrollable * saved / 100, animation: false });
+      try {
+        this.scroller.scrollTo({ xOffset: 0, yOffset: scrollable * saved / 100, animation: false });
+      } catch (e) {
+        logger.warn(`restore progress scrollTo failed: ${e}`);
+        return;
+      }
       this.lastSavedPercent = saved;
       toastUtil.showToast({ message: $r('app.string.resume_reading_toast') });
     }, 400);
   }
 
-  // 加载web文本
-  private loadWebContent() {
-    if (!this.vm || this.htmlLoaded) {
+  // ==================== 分页阅读（FQHouse 引擎） ====================
+
+  /** 翻页模式 → FqReaderFlip flipMode 编号（0 仿真 / 1 横滑 / 2 覆盖） */
+  private flipModeNumber(): number {
+    const mode: ReadingFlipMode = this.vm?.flipMode ?? 'scroll';
+    if (mode === 'simulation') {
+      return 0;
+    }
+    if (mode === 'slide') {
+      return 1;
+    }
+    return 2;
+  }
+
+  /** 系统字体缩放 = scaledDensity / densityPixels（取不到回退 1） */
+  private fontScale(): number {
+    try {
+      const displayData: display.Display = display.getDefaultDisplaySync();
+      const density: number = displayData.densityPixels;
+      if (density > 0 && displayData.scaledDensity > 0) {
+        return displayData.scaledDensity / density;
+      }
+    } catch (e) {
+      logger.warn(`get fontScale failed: ${e}`);
+    }
+    return 1;
+  }
+
+  /** 分页参数指纹（字号/行高/窗口/段落任一变化触发重排） */
+  private pagedKey(): string {
+    const vm = this.vm;
+    if (!vm) {
+      return '';
+    }
+    return `${this.novelId}_${vm.fontSize}_${vm.lineHeight}_${vm.paragraphs.length}_` +
+      `${PixState.windowWidth}x${PixState.windowHeight}_${this.fontScale()}`;
+  }
+
+  /** 构建分页几何（px 供引擎装页，vp/fp 供渲染；契约同 FQHouse：
+   *  vp 元素 × density，fp 文本 × scaledDensity（含系统字体缩放），fp 字段不预乘缩放） */
+  private buildMetrics(): FqReaderLayoutMetrics {
+    const vm = this.vm!;
+    const displayData: display.Display = display.getDefaultDisplaySync();
+    const density: number = displayData.densityPixels > 0 ? displayData.densityPixels : 1;
+    const textDensity: number = displayData.scaledDensity > 0 ? displayData.scaledDensity : density;
+    const windowW: number = PixState.windowWidth > 0 ? PixState.windowWidth : displayData.width / density;
+    const windowH: number = PixState.windowHeight > 0 ? PixState.windowHeight : displayData.height / density;
+    const m: FqReaderLayoutMetrics = new FqReaderLayoutMetrics();
+    m.density = density;
+    m.textDensity = textDensity;
+    // fp 字段：渲染与 measureText 同源（fp 自动含系统字体缩放，勿预乘）
+    m.fontSizeFp = vm.fontSize;
+    m.lineHeightFp = Math.round(vm.fontSize * vm.lineHeight * 10) / 10;
+    m.fontSizePx = m.fontSizeFp * textDensity;
+    // 渲染 .lineHeight(lineHeightFp)：px 必须由取整后的 fp 值换算，装页与渲染逐行严格一致
+    m.lineHeightPx = m.lineHeightFp * textDensity;
+    // 章题：字号 +4、行高 1.3 倍
+    m.titleFontFp = vm.fontSize + 4;
+    m.titleLineFp = Math.round((vm.fontSize + 4) * 1.3 * 10) / 10;
+    m.titleLinePx = m.titleLineFp * textDensity;
+    // 眉页/眉脚区高（vp）：避让系统状态栏/手势条安全区（同 FQHouse 契约）
+    m.headerZoneVp = Math.max(PixState.topRectHeight, 32) + 20;
+    m.footerZoneVp = PixState.bottomRectHeight + 32;
+    m.sidePaddingVp = 20;
+    m.contentTopVp = 8;
+    m.contentBottomVp = 10;
+    // 页几何（px）
+    m.pageWidthPx = windowW * density;
+    m.pageHeightPx = windowH * density;
+    m.contentWidthPx = (windowW - m.sidePaddingVp * 2) * density;
+    m.columnWidthPx = m.contentWidthPx;
+    const contentHeightVp: number = windowH - m.headerZoneVp - m.footerZoneVp - m.contentTopVp - m.contentBottomVp;
+    m.contentHeightPx = contentHeightVp * density;
+    // 段前距/章题边距（与滚动模式视觉一致；vp 边距不含字体缩放）
+    m.paraGapVp = Math.max(4, Math.round(vm.fontSize * 0.3));
+    m.paraGapPx = m.paraGapVp * density;
+    m.titleTopVp = 12;
+    m.titleTopPx = m.titleTopVp * density;
+    m.titleBottomVp = 10;
+    m.titleBottomPx = m.titleBottomVp * density;
+    m.columns = 1;
+    return m;
+  }
+
+  /** 文本测量回调（getMeasureUtils().measureText 直接返回 px 且含字体缩放，勿再乘密度） */
+  private makeMeasureFn(): FqMeasureFn {
+    return (text: string, fontSizeFp: number, weight: string): number => {
+      try {
+        return this.getUIContext().getMeasureUtils().measureText({
+          textContent: text,
+          fontSize: fontSizeFp,
+          fontWeight: weight
+        });
+      } catch (e) {
+        // 回退：按全角字宽估算（px）
+        return text.length * fontSizeFp * this.fontScale();
+      }
+    };
+  }
+
+  /** 确保分页结果就绪（参数指纹变化时重排；段评计数恒 0） */
+  private ensurePaginated(): void {
+    const vm = this.vm;
+    if (!vm || !vm.hasTextLoaded || vm.paragraphs.length === 0) {
       return;
     }
-    const html = this.vm.getReadingHTML();
-    logger.info(`loadWebContent: HTML length = ${html.length}`);
-    this.webController.loadData(html, 'text/html', 'UTF-8');
-    this.htmlLoaded = true;
+    const key: string = this.pagedKey();
+    if (this.pagedLayout !== null && key === this.lastPagedKey) {
+      return;
+    }
+    const metrics: FqReaderLayoutMetrics = this.buildMetrics();
+    const paragraphs: string[] = [];
+    const pageBreaks: boolean[] = [];
+    const titleFlags: boolean[] = [];
+    const commentCounts: number[] = [];
+    const imageRatios: number[] = [];
+    vm.paragraphs.forEach((p: NovelParagraph) => {
+      // 引擎约定：非标题段带全角空格首行缩进前缀
+      paragraphs.push(p.isTitle ? p.text : `\u3000\u3000${p.text}`);
+      titleFlags.push(p.isTitle);
+      pageBreaks.push(p.pageBreakBefore);
+      commentCounts.push(0);
+      // 插图段默认 3:4 占位比（渲染 Contain 兜底真实比例差）
+      imageRatios.push(p.kind === 'image' ? 0.75 : 0);
+    });
+    if (this.paginationEngine === null) {
+      this.paginationEngine = new FqPaginationEngine(this.makeMeasureFn());
+    }
+    const layout: FqChapterLayout = this.paginationEngine.layout(0, paragraphs, metrics, commentCounts,
+      pageBreaks, titleFlags, imageRatios);
+    this.pagedMetrics = metrics;
+    this.pagedLayout = layout;
+    this.lastPagedKey = key;
+    // 重排后页码钳制
+    if (this.pageIndex >= layout.pages.length) {
+      this.pageIndex = Math.max(0, layout.pages.length - 1);
+    }
+    this.prefetchPagedImages();
+  }
+
+  /** 预取插图：邻近页优先的小并发队列（并发 3），翻页时重排队列提升前后页优先级。
+   *  全书并发拉图会均摊带宽导致每张都慢；按窗口优先 + 页序补齐保证翻到哪张哪张先就绪。
+   *  解码宽度与 FqPageCanvas 内 PixivImageComponent 的 decodeTargetPx 完全一致，缓存键命中。 */
+  private prefetchPagedImages(): void {
+    const layout = this.pagedLayout;
+    const metrics = this.pagedMetrics;
+    if (layout === null || metrics === null) {
+      return;
+    }
+    const density: number = PixState.windowWidth > 0
+      ? _PixState.windowWidth_px / PixState.windowWidth : 2;
+    // 优先级序：当前页 → 后 3 页 → 前 2 页 → 其余按页序（去重靠 done 集合）
+    const order: number[] = [this.pageIndex];
+    for (let ahead: number = 1; ahead <= 3; ahead++) {
+      order.push(this.pageIndex + ahead);
+    }
+    for (let behind: number = 1; behind <= 2; behind++) {
+      order.push(this.pageIndex - behind);
+    }
+    for (let i: number = 0; i < layout.pages.length; i++) {
+      order.push(i);
+    }
+    this.imagePrefetchQueue = [];
+    const enqueued: Set<string> = new Set<string>();
+    for (const pageIdx of order) {
+      if (pageIdx < 0 || pageIdx >= layout.pages.length) {
+        continue;
+      }
+      const page: FqReaderPageData = layout.pages[pageIdx];
+      for (const frag of page.fragments) {
+        if (frag.imageHeightPx <= 0) {
+          continue;
+        }
+        const url: string = this.imageOfPara(frag.paraIndex);
+        if (url.length === 0) {
+          continue;
+        }
+        const targetVp: number = frag.imageWidthPx / metrics.density;
+        const px: number = Math.min(Math.max(Math.ceil(targetVp * density), 120), 2160);
+        const key: string = `${url}@${px}`;
+        if (this.imagePrefetchDone.has(key) || enqueued.has(key)) {
+          continue;
+        }
+        enqueued.add(key);
+        const task: ImagePrefetchTask = new ImagePrefetchTask();
+        task.url = url;
+        task.px = px;
+        this.imagePrefetchQueue.push(task);
+      }
+    }
+    this.pumpImagePrefetch();
+  }
+
+  /** 预取泵：并发 ≤3 逐个启动（imageCache in-flight/内存缓存天然去重） */
+  private pumpImagePrefetch(): void {
+    while (this.imagePrefetchInflight < 3 && this.imagePrefetchQueue.length > 0) {
+      const task: ImagePrefetchTask = this.imagePrefetchQueue.shift()!;
+      const key: string = `${task.url}@${task.px}`;
+      if (this.imagePrefetchDone.has(key)) {
+        continue;
+      }
+      this.imagePrefetchDone.add(key);
+      if (imageCache.peek(task.url, task.px) !== null) {
+        continue;
+      }
+      this.imagePrefetchInflight++;
+      imageCache.load(task.url, task.px)
+        .then((): void => {
+          this.imagePrefetchInflight--;
+          this.pumpImagePrefetch();
+        })
+        .catch((): void => {
+          this.imagePrefetchInflight--;
+          this.pumpImagePrefetch();
+        });
+    }
+  }
+
+  /** 强制重排（字号/行高/翻页模式变化后调用） */
+  private repaginate(): void {
+    const vm = this.vm;
+    if (!vm || vm.flipMode === 'scroll' || vm.readingMode !== 'native' || !vm.hasTextLoaded) {
+      return;
+    }
+    this.lastPagedKey = '';
+    this.ensurePaginated();
+  }
+
+  /** 槽位（-1 上一页 / 0 当前页 / 1 下一页）→ 页数据 */
+  private pageForSlot(slot: number): FqReaderPageData | null {
+    const layout = this.pagedLayout;
+    if (!layout || layout.pages.length === 0) {
+      return null;
+    }
+    const idx: number = slot < 0 ? this.pageIndex - 1 : (slot === 0 ? this.pageIndex : this.pageIndex + 1);
+    if (idx < 0 || idx >= layout.pages.length) {
+      return null;
+    }
+    return layout.pages[idx];
+  }
+
+  /** 槽位对应页下标（-1 表示越界） */
+  private pageIndexForSlot(slot: number): number {
+    const layout = this.pagedLayout;
+    if (!layout || layout.pages.length === 0) {
+      return -1;
+    }
+    const idx: number = slot < 0 ? this.pageIndex - 1 : (slot === 0 ? this.pageIndex : this.pageIndex + 1);
+    if (idx < 0 || idx >= layout.pages.length) {
+      return -1;
+    }
+    return idx;
+  }
+
+  /** 眉页标题：页首所在章题（最近一个 [chapter:]），否则小说标题 */
+  private pageHeaderTitle(slot: number): string {
+    const vm = this.vm;
+    const page = this.pageForSlot(slot);
+    if (vm !== null && page !== null && page.startPara >= 0 && page.startPara < vm.paragraphs.length) {
+      for (let i: number = page.startPara; i >= 0; i--) {
+        if (vm.paragraphs[i].isTitle) {
+          return vm.paragraphs[i].text;
+        }
+      }
+    }
+    return vm?.novelInfo?.title ?? '';
+  }
+
+  /** 眉脚中部信息：页 x/y · 百分比 */
+  private pageFooterText(slot: number): string {
+    const layout = this.pagedLayout;
+    if (!layout || layout.pages.length === 0) {
+      return '';
+    }
+    const idx: number = this.pageIndexForSlot(slot);
+    if (idx < 0) {
+      return '';
+    }
+    const percent: number = Math.round((idx + 1) / layout.pages.length * 100);
+    return `${idx + 1}/${layout.pages.length} · ${percent}%`;
+  }
+
+  /** 翻页完成：切页码并持久化进度；重排插图预取队列（新前后窗口优先） */
+  private onPageTurned(isNext: boolean): void {
+    const layout = this.pagedLayout;
+    if (!layout || layout.pages.length === 0) {
+      return;
+    }
+    const delta: number = isNext ? 1 : -1;
+    const target: number = Math.min(Math.max(this.pageIndex + delta, 0), Math.max(layout.pages.length - 1, 0));
+    this.pageIndex = target;
+    this.persistPagedProgress();
+    this.prefetchPagedImages();
+  }
+
+  /** 翻页前置校验：目标页就绪且工具栏不可见 */
+  private canPageTurn(isNext: boolean): boolean {
+    const layout = this.pagedLayout;
+    if (!layout || layout.pages.length === 0 || this.showReadingBars) {
+      return false;
+    }
+    const target: number = this.pageIndex + (isNext ? 1 : -1);
+    return target >= 0 && target < layout.pages.length;
+  }
+
+  /** 持久化分页进度（精确位置 + 百分比） */
+  private persistPagedProgress(): void {
+    const vm = this.vm;
+    const layout = this.pagedLayout;
+    if (!vm || !layout || layout.pages.length === 0) {
+      return;
+    }
+    const idx: number = Math.min(this.pageIndex, layout.pages.length - 1);
+    const page: FqReaderPageData = layout.pages[idx];
+    if (page.startPara >= 0) {
+      vm.saveReadingPosition(page.startPara, page.startChar);
+      const percent: number = Math.round((idx + 1) / layout.pages.length * 100);
+      this.lastSavedPercent = percent;
+      vm.saveProgress(percent);
+    }
+  }
+
+  /** 段落 → 插图直链 URL（越界/非插图段返回空串） */
+  private imageOfPara(paraIndex: number): string {
+    const vm = this.vm;
+    if (vm === null || paraIndex < 0 || paraIndex >= vm.paragraphs.length) {
+      return '';
+    }
+    return vm.paragraphs[paraIndex].imageUrl;
+  }
+
+  /** 段落 → 表情名表（下标 = PUA 占位符 - 0xE000） */
+  private emojiNamesOfPara(paraIndex: number): string[] {
+    const vm = this.vm;
+    if (vm === null || paraIndex < 0 || paraIndex >= vm.paragraphs.length) {
+      return [];
+    }
+    return vm.paragraphs[paraIndex].emojiSpans.map((span: NovelEmojiSpan): string => span.name);
+  }
+
+  /** 段落 → [jump] 目标段落下标（-1 = 非跳转段） */
+  private jumpTargetOfPara(paraIndex: number): number {
+    const vm = this.vm;
+    if (vm === null || paraIndex < 0 || paraIndex >= vm.paragraphs.length) {
+      return -1;
+    }
+    const para: NovelParagraph = vm.paragraphs[paraIndex];
+    return para.kind === 'jump' ? para.jumpTargetPara : -1;
+  }
+
+  /** 滚动模式 [jump:N]：滚动到目标段落（componentUtils 键定位窗口偏移差值） */
+  private jumpScrollTo(targetPara: number): void {
+    const vm = this.vm;
+    if (vm === null || targetPara < 0 || targetPara >= vm.paragraphs.length) {
+      return;
+    }
+    try {
+      const cu = this.getUIContext().getComponentUtils();
+      const targetRect: componentUtils.ComponentInfo = cu.getRectangleById(`np_${targetPara}`);
+      const scrollRect: componentUtils.ComponentInfo = cu.getRectangleById('novel_scroll_root');
+      const delta: number = targetRect.windowOffset.y - scrollRect.windowOffset.y;
+      const current: OffsetResult = this.scroller.currentOffset();
+      this.scroller.scrollTo({
+        xOffset: 0,
+        yOffset: Math.max(0, current.yOffset + delta),
+        animation: { duration: 300, curve: Curve.EaseInOut },
+      });
+    } catch (e) {
+      logger.warn(`jump scrollTo failed: ${e}`);
+    }
+  }
+
+  /** 分页模式 [jump:N]：翻到目标段落所在页（原地换页 + 进度持久化） */
+  private jumpPagedToPara(targetPara: number): void {
+    const layout = this.pagedLayout;
+    if (layout === null || layout.pages.length === 0 || targetPara < 0) {
+      return;
+    }
+    const target: number = Math.min(
+      Math.max(fqPageIndexForPosition(layout.pages, targetPara, 0), 0),
+      layout.pages.length - 1);
+    this.pageIndex = target;
+    this.persistPagedProgress();
+  }
+
+  /** 恢复分页阅读位置：精确位置优先，回退百分比（5~99 有效） */
+  private async tryRestorePagedProgress(): Promise<void> {
+    const vm = this.vm;
+    if (!vm || vm.flipMode === 'scroll' || vm.readingMode !== 'native' || !vm.hasTextLoaded) {
+      return;
+    }
+    this.ensurePaginated();
+    const layout = this.pagedLayout;
+    if (!layout || layout.pages.length === 0) {
+      return;
+    }
+    let target: number = 0;
+    const posStr: string = await vm.loadReadingPosition();
+    const domPos = decodeDomPos(posStr);
+    if (domPos !== null && domPos.para < vm.paragraphs.length) {
+      target = fqPageIndexForPosition(layout.pages, domPos.para, domPos.char);
+    } else {
+      const saved: number = vm.savedProgress;
+      if (saved >= 5 && saved < 100) {
+        target = Math.min(Math.floor(saved / 100 * layout.pages.length), layout.pages.length - 1);
+      }
+    }
+    if (target > 0) {
+      this.pageIndex = target;
+      toastUtil.showToast({ message: $r('app.string.resume_reading_toast') });
+    }
+  }
+
+  // ==================== 系统状态栏（阅读沉浸） ====================
+
+  @Monitor('isReadingMode', 'showReadingBars')
+  onReadingBarsVisibilityChange(): void {
+    this.applyStatusBarVisibility();
+  }
+
+  /** 控制栏隐藏时隐藏系统状态栏（沉浸阅读），离开阅读/控制栏可见时恢复 */
+  private applyStatusBarVisibility(): void {
+    const win: window.Window | undefined = _PixState.window;
+    if (!win) {
+      return;
+    }
+    const show: boolean = !this.isReadingMode || this.showReadingBars;
+    win.setSpecificSystemBarEnabled('status', show, true).catch((e: BusinessError) => {
+      logger.warn(`set status bar ${show ? 'visible' : 'hidden'} failed: ${e.message}`);
+    });
+  }
+
+  // ==================== 音量键翻页 ====================
+
+  /** 音量键拦截同步：分页模式原生阅读、无菜单/半模态遮挡时注册 */
+  private syncVolumeKeyPaging(): void {
+    const vm = this.vm;
+    const want: boolean = this.isReadingMode && vm !== null
+      && UISettings.reading_volume_paging
+      && vm.flipMode !== 'scroll' && vm.readingMode === 'native' && vm.hasTextLoaded
+      && !this.showReadingSheet && !this.showCommentPanel;
+    FqVolumeKeyPaging.sync(want, (): void => {
+      this.onVolumeTurn(false);
+    }, (): void => {
+      this.onVolumeTurn(true);
+    });
+  }
+
+  /** 音量键翻页（音量上=上一页 / 音量下=下一页；容器未挂载时无操作） */
+  private onVolumeTurn(isNext: boolean): void {
+    const turn = this.turnController.turn;
+    if (turn !== null) {
+      turn(isNext);
+    }
+  }
+
+  // ==================== 书签（分页模式） ====================
+
+  /** 打开书签 Sheet（预加载列表） */
+  private openBookmarkSheet(): void {
+    const vm = this.vm;
+    if (!vm || this.pagedLayout === null || this.pagedLayout.pages.length === 0) {
+      return;
+    }
+    vm.loadBookmarks();
+    this.readingSheetKind = 'bookmarks';
+    this.showReadingSheet = true;
+    this.syncVolumeKeyPaging();
+  }
+
+  /** 当前页书摘文本 */
+  private currentExcerpt(): string {
+    const vm = this.vm;
+    const layout = this.pagedLayout;
+    if (!vm || !layout || layout.pages.length === 0) {
+      return '';
+    }
+    const page: FqReaderPageData = layout.pages[Math.min(this.pageIndex, layout.pages.length - 1)];
+    if (page.startPara < 0 || page.startPara >= vm.paragraphs.length) {
+      return '';
+    }
+    return vm.paragraphs[page.startPara].text;
+  }
+
+  /** 添加当前页书签 */
+  private addBookmarkAtCurrentPage(): void {
+    const vm = this.vm;
+    const layout = this.pagedLayout;
+    if (!vm || !layout || layout.pages.length === 0) {
+      return;
+    }
+    const page: FqReaderPageData = layout.pages[Math.min(this.pageIndex, layout.pages.length - 1)];
+    if (page.startPara < 0) {
+      return;
+    }
+    vm.addBookmark(page.startPara, page.startChar, this.currentExcerpt());
+    toastUtil.showToast({ message: $r('app.string.bookmark_added') });
+  }
+
+  /** 跳转到书签位置 */
+  private jumpToBookmark(info: NovelBookmarkInfo): void {
+    const layout = this.pagedLayout;
+    if (!layout || layout.pages.length === 0) {
+      return;
+    }
+    const idx: number = fqPageIndexForPosition(layout.pages, info.paraIndex, info.charOffset);
+    this.pageIndex = idx;
+    this.showReadingSheet = false;
+    this.persistPagedProgress();
+    this.syncVolumeKeyPaging();
+  }
+
+  /** 删除书签 */
+  private deleteBookmarkById(info: NovelBookmarkInfo): void {
+    const id: number = info.id ?? -1;
+    if (id >= 0) {
+      this.vm?.deleteBookmark(id);
+    }
+  }
+
+  /** 书签创建时间格式化（yyyy-MM-dd HH:mm） */
+  private formatBookmarkTime(ts: number): string {
+    const d: Date = new Date(ts);
+    const mm: string = String(d.getMonth() + 1).padStart(2, '0');
+    const dd: string = String(d.getDate()).padStart(2, '0');
+    const hh: string = String(d.getHours()).padStart(2, '0');
+    const mi: string = String(d.getMinutes()).padStart(2, '0');
+    return `${d.getFullYear()}-${mm}-${dd} ${hh}:${mi}`;
+  }
+
+  // 书签列表 Sheet
+  @Builder
+  BookmarkListSheetBuilder() {
+    Column() {
+      Text($r('app.string.bookmark_list_title'))
+        .fontSize(18)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('sys.color.font_primary'))
+        .width('100%')
+        .margin({ bottom: 16 })
+
+      Button($r('app.string.bookmark_add_current'))
+        .width('100%')
+        .height(44)
+        .fontSize(15)
+        .fontColor(Color.White)
+        .backgroundColor(PixState.currentThemeColor)
+        .borderRadius(22)
+        .margin({ bottom: 12 })
+        .onClick(() => {
+          this.addBookmarkAtCurrentPage();
+        })
+
+      if (this.vm && this.vm.bookmarks.length > 0) {
+        List({ space: 8 }) {
+          ForEach(this.vm.bookmarks, (info: NovelBookmarkInfo) => {
+            ListItem() {
+              Row({ space: 12 }) {
+                Column({ space: 4 }) {
+                  Text(info.excerpt.length > 0 ? info.excerpt : $r('app.string.bookmark_empty_excerpt'))
+                    .fontSize(14)
+                    .fontColor($r('sys.color.font_primary'))
+                    .maxLines(2)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
+                  Text(this.formatBookmarkTime(info.createdAt))
+                    .fontSize(11)
+                    .fontColor($r('sys.color.font_tertiary'))
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+                .onClick(() => {
+                  this.jumpToBookmark(info);
+                })
+
+                Button({ type: ButtonType.Circle }) {
+                  SymbolGlyph($r('sys.symbol.trash'))
+                    .fontSize(18)
+                    .fontColor([$r('sys.color.font_tertiary')])
+                }
+                .width(36)
+                .height(36)
+                .backgroundColor($r('sys.color.button_background_color_transparent'))
+                .onClick(() => {
+                  this.deleteBookmarkById(info);
+                })
+              }
+              .width('100%')
+              .padding(12)
+              .borderRadius(12)
+              .backgroundColor($r('sys.color.ohos_id_color_hover'))
+            }
+          }, (info: NovelBookmarkInfo): string => `${info.id ?? -1}_${info.excerpt}`)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .scrollBar(BarState.Off)
+      } else {
+        Column() {
+          Text($r('app.string.bookmark_empty'))
+            .fontSize(14)
+            .fontColor($r('sys.color.font_tertiary'))
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center)
+      }
+    }
+    .padding(20)
+    .width('100%')
+    .height('100%')
   }
 
   // 智能计算底部留白高度
@@ -892,24 +2046,11 @@ struct NovelDetail {
       return PixState.bottomRectHeight + 20;
     }
     // 如果有翻页底栏，需要留出底栏高度 + 手势条高度
-    if (this.vm!.isInSeries) {
+    if (this.vm?.isInSeries) {
       return PixState.bottomRectHeight + 76;
     }
     // 如果没有翻页底栏，同样只需留出手势条高度 + 呼吸空间
     return PixState.bottomRectHeight + 20;
-  }
-
-  // 获取正文段落
-  private getParagraphs(): string[] {
-    const text = this.vm?.novelText || '';
-    if (!text) {
-      return ['正文加载失败...'];
-    }
-    return text.split('\n').filter(line => {
-      const trimmed = line.trim();
-      return trimmed.length > 0 && !trimmed.startsWith('[chapter:') && !trimmed.startsWith('[newpage]') &&
-        !trimmed.startsWith('[pixivimage:') && !trimmed.startsWith('[jump:');
-    });
   }
 
   // 翻页控制
@@ -923,8 +2064,12 @@ struct NovelDetail {
     }
 
     this.saveCurrentProgress();
-    this.htmlLoaded = false;
     this.lastSavedPercent = -1;
+    // 重置分页状态（新书重建排版）
+    this.pagedLayout = null;
+    this.pagedMetrics = null;
+    this.lastPagedKey = '';
+    this.pageIndex = 0;
     try {
       this.scroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false });
     } catch (e) {
@@ -935,8 +2080,158 @@ struct NovelDetail {
     this.vm.fetchNovelContent();
   }
 
-  aboutToDisappear(): void {
-    this.saveCurrentProgress();
+  /** 过滤 pixiv 标签后的纯文本（保存 TXT 用），段落间空行分隔 */
+  private getNovelPlainText(): string {
+    const text = this.vm?.novelText || '';
+    if (!text) return '';
+    const paragraphs = text.split('\n').map((line: string): string => line.trim()).filter((line: string): boolean =>
+      line.length > 0 && !line.startsWith('[chapter:') && !line.startsWith('[newpage]') &&
+      !line.startsWith('[pixivimage:') && !line.startsWith('[jump:'));
+    return paragraphs.join('\n\n');
   }
 
+  /** 下载小说：写正文/详情缓存 → 登记下载管理记录 → 按导出选项决定是否导出 TXT */
+  private async downloadNovel(): Promise<void> {
+    const vm = this.vm;
+    if (!vm || !vm.novelInfo) {
+      return;
+    }
+    if (!vm.novelText) {
+      toastUtil.showToast({ message: $r('app.string.novel_text_load_failed') });
+      return;
+    }
+    // 确保正文与详情缓存落盘（离线阅读/离线详情依赖 novel_cache）
+    vm.saveNovelCache();
+    vm.saveDetailCache();
+    const added = await downloaderVM.addNovelTask(_PixState.Context, vm.novelInfo);
+    if (added) {
+      // 后台预取全书资源字节（插图/表情/封面 → imgcache 磁盘缓存），离线图文阅读与离线 EPUB 导出依赖；不阻塞按钮
+      vm.prefetchNovelAssets().catch((e: BusinessError) => {
+        logger.warn(`prefetch novel assets failed: ${e.message}`);
+      });
+      if (appSettings.novel_export_format === 'txt') {
+        await this.saveNovelTxt();
+      } else if (appSettings.novel_export_format === 'epub') {
+        await this.saveNovelEpub();
+      }
+    }
+  }
+
+  /** 保存 TXT：文档选择器选位置，写入过滤后的正文 */
+  private async saveNovelTxt(): Promise<void> {
+    const text = this.getNovelPlainText();
+    if (!text) {
+      toastUtil.showToast({ message: $r('app.string.novel_text_load_failed') });
+      return;
+    }
+    const rawName = this.vm?.novelInfo?.title || 'novel';
+    const fileName = `${rawName.replace(/[\\/:*?"<>|]/g, '_').trim() || 'novel'}.txt`;
+    let file: fs.File | null = null;
+    try {
+      const documentSaveOptions = new picker.DocumentSaveOptions();
+      documentSaveOptions.newFileNames = [fileName];
+      const documentViewPicker = new picker.DocumentViewPicker();
+      const uris: Array<string> = await documentViewPicker.save(documentSaveOptions);
+      if (!uris || uris.length === 0) {
+        return;
+      }
+      // TRUNC 覆盖写入，防止旧内容尾巴
+      file = fs.openSync(uris[0], fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+      fs.writeSync(file.fd, text);
+      fs.fsyncSync(file.fd);
+      toastUtil.showToast({ message: $r('app.string.save_txt_success') });
+    } catch (e) {
+      logger.error(`save novel txt failed: ${e}`);
+      toastUtil.showToast({ message: $r('app.string.save_txt_failed') });
+    } finally {
+      if (file) {
+        try {
+          fs.closeSync(file);
+        } catch (e) {
+          logger.warn(`close txt failed: ${e}`);
+        }
+      }
+    }
+  }
+
+  /** 保存 EPUB：组装 EPUB 3.0 字节流（章节/插图/表情/封面嵌入），文档选择器选位置写入 */
+  private async saveNovelEpub(): Promise<void> {
+    const vm = this.vm;
+    if (!vm || !vm.novelInfo || vm.paragraphs.length === 0) {
+      toastUtil.showToast({ message: $r('app.string.novel_text_load_failed') });
+      return;
+    }
+    toastUtil.showToast({ message: $r('app.string.save_epub_building') });
+    const bytes: Uint8Array | null = await vm.buildEpubBytes();
+    if (bytes === null) {
+      toastUtil.showToast({ message: $r('app.string.save_epub_failed') });
+      return;
+    }
+    const rawName = vm.novelInfo.title || 'novel';
+    const fileName = `${rawName.replace(/[\\/:*?"<>|]/g, '_').trim() || 'novel'}.epub`;
+    let file: fs.File | null = null;
+    try {
+      const documentSaveOptions = new picker.DocumentSaveOptions();
+      documentSaveOptions.newFileNames = [fileName];
+      const documentViewPicker = new picker.DocumentViewPicker();
+      const uris: Array<string> = await documentViewPicker.save(documentSaveOptions);
+      if (!uris || uris.length === 0) {
+        return;
+      }
+      // TRUNC 覆盖写入，防止旧内容尾巴
+      file = fs.openSync(uris[0], fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+      fs.writeSync(file.fd, bytes.buffer);
+      fs.fsyncSync(file.fd);
+      toastUtil.showToast({ message: $r('app.string.save_epub_success') });
+    } catch (e) {
+      logger.error(`save novel epub failed: ${e}`);
+      toastUtil.showToast({ message: $r('app.string.save_epub_failed') });
+    } finally {
+      if (file) {
+        try {
+          fs.closeSync(file);
+        } catch (e) {
+          logger.warn(`close epub failed: ${e}`);
+        }
+      }
+    }
+  }
+
+  aboutToDisappear(): void {
+    this.saveCurrentProgress();
+    FqVolumeKeyPaging.disable();
+    // 注销本书资产目录注册（ImageCache 回退查找）
+    this.vm?.dispose();
+    // 离开页面强制恢复系统状态栏
+    const win: window.Window | undefined = _PixState.window;
+    if (win) {
+      win.setSpecificSystemBarEnabled('status', true, true).catch((e: BusinessError) => {
+        logger.warn(`restore status bar failed: ${e.message}`);
+      });
+    }
+  }
+
+}
+
+/** 滚动模式插图（[pixivimage:]/[uploadedimage:]）：默认 3:4 占位，加载后按真实宽高比修正 */
+@ComponentV2
+struct NovelImageView {
+  @Param url: string = '';
+  @Local ratio: number = 0.75;
+
+  build() {
+    PixivImageComponent({
+      imageUrl: this.url,
+      imageWidth: '100%',
+      imageAspectRatio: this.ratio,
+      imageObjectFit: ImageFit.Contain,
+      imageBorder: { radius: 8 },
+      onLoadListener: (width?: number, height?: number): void => {
+        if (width !== undefined && height !== undefined && width > 0 && height > 0
+          && Math.abs(width / height - this.ratio) > 0.01) {
+          this.ratio = width / height;
+        }
+      },
+    })
+  }
 }

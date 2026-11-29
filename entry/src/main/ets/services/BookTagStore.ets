@@ -30,17 +30,21 @@ export class BookTagStore {
   public init(context: Context): void {
     if (!this.db) {
       this.db = new BookTagTable(context);
+      // 历史存量标签无 mode 值（均来自插画详情），回填为 illust；fire-and-forget
+      this.db.fixNullMode().catch((e: Object) => {
+        logger.warn(`fix null mode failed: ${JSON.stringify(e)}`);
+      });
       logger.info('book tag db initialized');
     }
   }
 
-  /** 全量列表（按使用次数 + 最近使用排序） */
-  public async list(): Promise<BookTagInfo[]> {
+  /** 全量列表（按使用次数 + 最近使用排序；mode 过滤插画/小说） */
+  public async list(mode?: 'illust' | 'novel'): Promise<BookTagInfo[]> {
     if (!this.db) {
       return [];
     }
     try {
-      return await this.db.queryAll();
+      return await this.db.queryByMode(mode);
     } catch (e) {
       const err = e as Error;
       logger.error(`list failed: ${err.message}`);
@@ -49,19 +53,19 @@ export class BookTagStore {
   }
 
   /** 标签是否已收藏 */
-  public async exists(name: string): Promise<boolean> {
+  public async exists(name: string, mode?: 'illust' | 'novel'): Promise<boolean> {
     if (!this.db) {
       return false;
     }
     try {
-      return await this.db.existsByName(name.trim());
+      return await this.db.existsByName(name.trim(), mode);
     } catch (e) {
       return false;
     }
   }
 
-  /** 收藏标签（去重；连带保存翻译） */
-  public async add(name: string, translation: string): Promise<boolean> {
+  /** 收藏标签（去重；连带保存翻译；mode 区分插画/小说） */
+  public async add(name: string, translation: string, mode: 'illust' | 'novel' = 'illust'): Promise<boolean> {
     if (!this.db) {
       return false;
     }
@@ -70,10 +74,10 @@ export class BookTagStore {
       return false;
     }
     try {
-      if (await this.db.existsByName(key)) {
+      if (await this.db.existsByName(key, mode)) {
         return false;
       }
-      await this.db.insert(new BookTagInfo(key, translation.trim()));
+      await this.db.insert(new BookTagInfo(key, translation.trim(), mode));
       return true;
     } catch (e) {
       const err = e as Error;
@@ -83,12 +87,12 @@ export class BookTagStore {
   }
 
   /** 取消收藏 */
-  public async remove(name: string): Promise<boolean> {
+  public async remove(name: string, mode?: 'illust' | 'novel'): Promise<boolean> {
     if (!this.db) {
       return false;
     }
     try {
-      const count = await this.db.deleteByName(name.trim());
+      const count = await this.db.deleteByName(name.trim(), mode);
       return count > 0;
     } catch (e) {
       const err = e as Error;
@@ -98,12 +102,12 @@ export class BookTagStore {
   }
 
   /** 记录一次搜索（使用次数 +1，最近使用时间刷新；fire-and-forget） */
-  public async touch(name: string): Promise<void> {
+  public async touch(name: string, mode?: 'illust' | 'novel'): Promise<void> {
     if (!this.db) {
       return;
     }
     try {
-      const items = await this.db.queryByName(name.trim());
+      const items = await this.db.queryByName(name.trim(), mode);
       if (items.length === 0) {
         return;
       }

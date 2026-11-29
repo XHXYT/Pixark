@@ -78,6 +78,16 @@ export struct More {
           this.pushTo('book_tags')
         }
       }),
+      // 小说追更（仅小说模式显示）
+      ...(appSettings.novel_mode ? [new CustomItemInfo({
+        symbol: $r('sys.symbol.book'),
+        title: $r('app.string.novel_watch'),
+        type: ItemActionType.ROUTER_BLANK,
+        id: 'novel_watch',
+        onChange: () => {
+          this.pushTo('novel_watch')
+        }
+      })] : []),
       // 下载管理
       new CustomItemInfo({
         symbol: $r('sys.symbol.arrow_down_circle'),

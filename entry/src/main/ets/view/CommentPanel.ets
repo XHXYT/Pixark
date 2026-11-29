@@ -1,7 +1,8 @@
-import { CommentViewModel } from '../viewmodel/CommentViewModel';
+import { CommentItem, CommentViewModel } from '../viewmodel/CommentViewModel';
 import { PixState } from '../entryability/AppState';
 import { PixivComment } from '../services/PixivTypes';
 import { PixivImageComponent } from '../components/PixivImage';
+import { splitCommentStampRuns, StampRun } from '../common/utils/PixivEmoji';
 
 
 @ComponentV2
@@ -80,11 +81,11 @@ export struct CommentPanel {
         }
       }
       // 评论列表循环
-      ForEach(this.vm.comments, (comment: PixivComment) => {
+      ForEach(this.vm.comments, (comment: CommentItem) => {
         ListItem() {
-          this.CommentItem(comment)
+          this.CommentItemBuilder(comment)
         }
-      }, (comment: PixivComment) => comment.id.toString())
+      }, (comment: CommentItem) => comment.raw.id.toString())
       // 底部状态（加载更多 / 到底了 / 加载更多失败）
       if (this.vm.comments.length > 0) {
         ListItem() {
@@ -129,11 +130,11 @@ export struct CommentPanel {
   }
 
   @Builder
-  CommentItem(comment: PixivComment) {
+  CommentItemBuilder(comment: CommentItem) {
     Row() {
       // 左侧头像
       PixivImageComponent({
-        imageUrl: comment.user.profile_image_urls.medium,
+        imageUrl: comment.raw.user.profile_image_urls.medium,
         imageWidth: 36, imageHeight: 36, imageBorder: { radius: 18 },
         placeholderSrc: $r('sys.media.ohos_user_auth_icon_face')
       })
@@ -141,7 +142,7 @@ export struct CommentPanel {
       Column({ space: 4 }) {
         // 用户名 + 时间
         Row() {
-          Text(comment.user.name)
+          Text(comment.raw.user.name)
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary'))
@@ -150,18 +151,19 @@ export struct CommentPanel {
             .layoutWeight(1)
 
           // 时间格式化 (这里简单截取，实际可用 dayjs)
-          Text(comment.date.substring(0, 10))
+          Text(comment.raw.date.substring(0, 10))
             .fontSize(11)
             .fontColor($r('sys.color.font_fourth'))
         }
         .width('100%')
 
         // 回复的父评论 (楼中楼)
-        if (comment.parent_comment) {
+        if (comment.raw.parent_comment) {
           Row() {
             Text() {
               Span($r('app.string.reply'))
-              Span(` @${comment.parent_comment.user.name}: ${comment.parent_comment.comment}`)
+              Span(` @${comment.raw.parent_comment.user.name}: `)
+              this.StampRunsBuilder(comment.raw.parent_comment.comment, 16)
             }
             .fontSize(12)
             .fontColor($r('sys.color.font_secondary'))
@@ -175,10 +177,10 @@ export struct CommentPanel {
         }
 
         // 评论正文（文本或贴图）
-        if (comment.stamp) {
+        if (comment.raw.stamp) {
           // 贴图评论（s.pximg.net 同样被 SNI 阻断，走直连组件）
           PixivImageComponent({
-            imageUrl: comment.stamp.stamp_url,
+            imageUrl: comment.raw.stamp.stamp_url,
             imageWidth: 80,
             imageHeight: 80,
             imageObjectFit: ImageFit.Cover,
@@ -186,31 +188,47 @@ export struct CommentPanel {
           })
             .margin({ top: 4 })
         } else {
-          // 文本评论
-          Text(comment.comment)
+          // 文本评论（行内 `(name)` 表情渲染为位图，未就绪降级原字面量）
+          Text() {
+            this.StampRunsBuilder(comment.raw.comment, 20)
+          }
             .fontSize(14)
             .fontColor($r('sys.color.font_primary'))
             .margin({ top: 4 })
         }
 
         // 楼中楼子评论区
-        if (comment.has_replies || (comment.replies && comment.replies.length > 0)) {
+        if (comment.hasReplies || (comment.replies && comment.replies.length > 0)) {
           Column({ space: 6 }) {
             // 渲染已有的子评论列表
             if (comment.replies && comment.replies.length > 0) {
               ForEach(comment.replies, (reply: PixivComment) => {
-                Row() {
-                  Text(`${reply.user.name}: `)
+                // 回复人与回复内容同一 Text 内联排版，长内容自然换行
+                Text() {
+                  Span(`${reply.user.name}: `)
                     .fontSize(12)
                     .fontWeight(FontWeight.Medium)
                     .fontColor(PixState.currentThemeColor)
-                  Text(reply.stamp ? '[贴图]' : reply.comment) // 子评论暂简单处理贴图
-                    .fontSize(12)
-                    .fontColor($r('sys.color.font_primary'))
-                    .layoutWeight(1)
+                  if (reply.stamp) {
+                    // 贴图子评论：位图就绪渲染行内图，未就绪降级占位文本
+                    if (this.vm.emojiBitmaps.has(reply.stamp.stamp_url)) {
+                      ImageSpan(this.vm.emojiBitmaps.get(reply.stamp.stamp_url))
+                        .width(16)
+                        .height(16)
+                        .objectFit(ImageFit.Contain)
+                        .verticalAlign(ImageSpanAlignment.CENTER)
+                    } else {
+                      Span('[贴图]')
+                        .fontSize(12)
+                        .fontColor($r('sys.color.font_primary'))
+                    }
+                  } else {
+                    this.StampRunsBuilder(reply.comment, 16)
+                  }
                 }
                 .width('100%')
-              }, (reply: PixivComment) => reply.id.toString())
+              }, (reply: PixivComment) => reply.id.toString() +
+                (reply.stamp !== null && this.vm.emojiBitmaps.has(reply.stamp.stamp_url) ? '_img' : ''))
             }
 
             // 加载更多回复按钮 / 加载中状态
@@ -225,13 +243,13 @@ export struct CommentPanel {
                 Text($r('app.string.click_load_more_reply'))
                   .fontSize(11)
                   .fontColor(PixState.currentThemeColor)
-                  .onClick(() => this.vm.fetchCommentReplies(comment.id))
+                  .onClick(() => this.vm.fetchCommentReplies(comment.raw.id))
               } else if (!comment.replies || comment.replies.length === 0) {
                 // 还没拉取过子评论，且 has_replies 为 true
                 Text($r('app.string.view_reply'))
                   .fontSize(11)
                   .fontColor(PixState.currentThemeColor)
-                  .onClick(() => this.vm.fetchCommentReplies(comment.id))
+                  .onClick(() => this.vm.fetchCommentReplies(comment.raw.id))
               }
             }
           }
@@ -256,6 +274,22 @@ export struct CommentPanel {
     .padding({ left: 16, right: 16, top: 12, bottom: 12 })
   }
 
+  /** 评论文本 → 文本/行内表情交替片段（位图就绪渲染 ImageSpan，未就绪降级原字面量 Span） */
+  @Builder
+  StampRunsBuilder(text: string, emojiSize: number) {
+    ForEach(splitCommentStampRuns(text), (run: StampRun) => {
+      if (run.stampName !== '' && this.vm.emojiBitmaps.get(run.stampName) !== undefined) {
+        ImageSpan(this.vm.emojiBitmaps.get(run.stampName))
+          .width(emojiSize)
+          .height(emojiSize)
+          .objectFit(ImageFit.Contain)
+          .verticalAlign(ImageSpanAlignment.CENTER)
+      } else {
+        Span(run.text)
+      }
+    }, (run: StampRun): string => `${run.stampName}|${run.text}|${this.vm.emojiBitmaps.has(run.stampName) ? 1 : 0}`)
+  }
+
   @Builder
   InputArea() {
     Column() {
@@ -264,7 +298,7 @@ export struct CommentPanel {
         Row() {
           Text() {
             Span($r('app.string.reply'))
-            Span(` @${this.vm.replyTarget.user.name}`)
+            Span(` @${this.vm.replyTarget.raw.user.name}`)
           }
           .fontSize(12)
           .fontColor(PixState.currentThemeColor)
@@ -285,7 +319,7 @@ export struct CommentPanel {
       Row({ space: 8 }) {
         TextInput({
           text: this.vm.inputText,
-          placeholder: this.vm.replyTarget ? $r('app.string.replying', this.vm.replyTarget.user.name) : $r('app.string.say_something')
+          placeholder: this.vm.replyTarget ? $r('app.string.replying', this.vm.replyTarget.raw.user.name) : $r('app.string.say_something')
         })
           .type(InputType.Normal)
           .layoutWeight(1)

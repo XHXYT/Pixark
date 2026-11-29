@@ -43,7 +43,7 @@ export class IllustHistoryTable extends AutoTable<IllustHistoryInfo> {
    * @returns IllustHistoryInfo类的构造函数
    */
   protected getEntityClass(): Function {
-    return IllustHistoryInfo;
+    return new IllustHistoryInfo('').constructor;
   }
 
   /**

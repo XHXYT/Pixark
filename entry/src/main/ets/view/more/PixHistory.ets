@@ -150,6 +150,20 @@ struct PixHistory {
               Text(item.userName).fontSize(12).fontColor($r('sys.color.ohos_id_color_text_secondary')).margin({ top: 2 })
             }.layoutWeight(1).alignItems(HorizontalAlign.Start)
 
+            // 继续阅读快捷入口（阅读进行中的小说）
+            if (!this.dVM.isEditMode && item.readProgress >= 5 && item.readProgress < 100) {
+              Button($r('app.string.continue_reading'))
+                .fontSize(12)
+                .fontColor(Color.White)
+                .backgroundColor(PixState.currentThemeColor)
+                .height(30)
+                .borderRadius(15)
+                .padding({ left: 12, right: 12 })
+                .onClick(() => {
+                  this.openNovel(item.novelId, true);
+                })
+            }
+
             // 编辑模式遮罩与勾选框
             if (this.dVM.isEditMode) {
               Checkbox().select(this.dVM.isSelected(item.id!!)).shape(CheckBoxShape.CIRCLE)
@@ -201,10 +215,13 @@ struct PixHistory {
   }
 
   // 跳转小说详情（全屏全局路由）
-  private async openNovel(novelId: number) {
+  private async openNovel(novelId: number, autoEnterReading: boolean = false) {
     if (!novelId) return;
 
     const params: NovelDetailParams = { id: novelId };
+    if (autoEnterReading) {
+      params.autoEnterReading = true;
+    }
     PixState.pushPage('novel_detail', params, true);
   }
 

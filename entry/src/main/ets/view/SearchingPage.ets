@@ -1,14 +1,33 @@
-import { curves, SegmentButtonV2Items, TabSegmentButtonV2 } from '@kit.ArkUI';
+import { curves, LengthMetrics, SegmentButtonV2Items, TabSegmentButtonV2 } from '@kit.ArkUI';
 import { UserListView } from '../components/UsersListView';
 import { WaterFlowView } from '../components/WaterFlowView';
 import { SuggestionItem } from '../common/entity/SearchSuggestion';
-import { PixState } from '../entryability/AppState';
+import { PixState, _PixState } from '../entryability/AppState';
 import { toastUtil } from '../common/utils/ToastUtils';
-import { searchVM } from '../viewmodel/SearchViewModel';
+import { searchVM, SearchAdvancedFilter } from '../viewmodel/SearchViewModel';
 import { NaviContainer } from '../components/NaviContainer';
 import { PixivIllust, PixivNovel } from '../services/PixivTypes';
 import { appSettings } from '../common/entity/SettingsModel';
 import { NovelListView } from '../components/NovelListView';
+
+/** 过滤胶囊（高级搜索面板用） */
+@ComponentV2
+struct FilterPill {
+  @Param text: ResourceStr = ''
+  @Param selected: boolean = false
+  @Event onPillClick: () => void = () => {
+  }
+
+  build() {
+    Text(this.text)
+      .fontSize(13)
+      .fontColor(this.selected ? Color.White : $r('sys.color.font_secondary'))
+      .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+      .backgroundColor(this.selected ? PixState.currentThemeColor : $r('sys.color.comp_background_tertiary'))
+      .borderRadius(16)
+      .onClick(() => this.onPillClick())
+  }
+}
 
 
 /** 主栈跳转参数：从搜索 Tab 之外（主 pageStack）进入时传 mainStack=true，页面自行避让状态栏 */
@@ -30,6 +49,10 @@ export default struct SearchingPage {
   @Local searchTypeSelectedIndex: number = 0;
   /** 主栈进入时的顶部避让高度（搜索 Tab 内由 Tabs padding 避让，无需重复） */
   @Local padTop: number = 0
+  /** 高级过滤面板开关 */
+  @Local showFilterPanel: boolean = false
+  /** 最低收藏数输入缓冲（避免 TextInput 直接绑定数值导致回写跳动） */
+  @Local minBookmarkInput: string = ''
 
   private pageInfos: NavPathStack = new NavPathStack();
   private panOptionL: PanGestureOptions = new PanGestureOptions({ direction: PanDirection.Left })
@@ -37,6 +60,57 @@ export default struct SearchingPage {
   private nestedScrollOptions: NestedScrollOptions = {
     scrollForward: NestedScrollMode.PARENT_FIRST,
     scrollBackward: NestedScrollMode.SELF_FIRST
+  }
+
+  aboutToAppear(): void {
+    // 与 VM 搜索类型同步（从搜索首页点历史/标签进入时 searchType 已就位）
+    this.searchTypeSelectedIndex = searchVM.searchType === 'user' ? 1 : 0;
+  }
+
+  /** Date -> YYYY-MM-DD */
+  private formatDate(d: Date): string {
+    const m = d.getMonth() + 1;
+    const day = d.getDate();
+    const pad = (n: number): string => n < 10 ? `0${n}` : `${n}`;
+    return `${d.getFullYear()}-${pad(m)}-${pad(day)}`;
+  }
+
+  /** 是否有非默认的过滤条件（漏斗红点提示） */
+  private hasActiveFilter(): boolean {
+    const f = searchVM.advFilter;
+    return f.sort !== 'date_desc' || f.target !== 'partial_match_for_tags' ||
+      f.startDate !== '' || f.endDate !== '' || f.minBookmark > 0 ||
+      f.r18 !== 'all' || f.ai !== 'all';
+  }
+
+  /** 打开过滤面板（同步收藏数输入缓冲） */
+  private openFilterPanel(): void {
+    this.minBookmarkInput = searchVM.advFilter.minBookmark > 0 ? String(searchVM.advFilter.minBookmark) : '';
+    this.showFilterPanel = true;
+  }
+
+  /** 弹出日期选择器（isStart 为 true 选开始日期，否则选结束日期） */
+  private showDatePicker(isStart: boolean): void {
+    _PixState.UIContext.showDatePickerDialog({
+      start: new Date(2000, 0, 1),
+      end: new Date(2100, 11, 31),
+      showTime: false,
+      onDateAccept: (value: Date) => {
+        const text = this.formatDate(value);
+        if (isStart) {
+          searchVM.advFilter.startDate = text;
+          // 起始晚于结束时自动对齐
+          if (searchVM.advFilter.endDate && searchVM.advFilter.endDate < text) {
+            searchVM.advFilter.endDate = text;
+          }
+        } else {
+          searchVM.advFilter.endDate = text;
+          if (searchVM.advFilter.startDate && searchVM.advFilter.startDate > text) {
+            searchVM.advFilter.startDate = text;
+          }
+        }
+      }
+    });
   }
 
   private get searchTypeItems(): SegmentButtonV2Items {
@@ -112,6 +186,35 @@ export default struct SearchingPage {
           .onChange((value) => {
             searchVM.updateSuggestions(value)
           })
+        // 高级过滤入口（仅作品搜索显示）
+        if (searchVM.searchType !== 'user') {
+          Stack({ alignContent: Alignment.TopEnd }) {
+            Button({ type: ButtonType.Circle, stateEffect: false }) {
+              SymbolGlyph($r('sys.symbol.funnel'))
+                .fontColor([$r('sys.color.font_primary')])
+                .fontSize(22)
+            }
+            .backgroundColor($r('sys.color.button_background_color_transparent'))
+            .width(40).height(40)
+            .onClick(() => {
+              this.openFilterPanel()
+            })
+            if (this.hasActiveFilter()) {
+              Circle({ width: 8, height: 8 })
+                .fill('#FF3B30')
+                .margin({ top: 6, right: 6 })
+            }
+          }
+          .width(40).height(40)
+          .bindSheet(this.showFilterPanel, this.FilterPanelBuilder(), {
+            height: SheetSize.FIT_CONTENT,
+            dragBar: true,
+            showClose: true,
+            onDisappear: () => {
+              this.showFilterPanel = false
+            }
+          })
+        }
       }
       .width('100%').height(56)
       .padding(({
@@ -166,6 +269,7 @@ export default struct SearchingPage {
             items: this.searchTypeItems,
             selectedIndex: this.searchTypeSelectedIndex!!,
             onItemClicked: (tab) => {
+              this.searchTypeSelectedIndex = tab
               if (tab == 0) {
                 searchVM.searchType = appSettings.novel_mode ? 'novel' : 'illust'
               } else {
@@ -296,6 +400,251 @@ export default struct SearchingPage {
           }
         }),
     )
+  }
+
+  /** 面板小节标题 */
+  @Builder
+  FilterSectionLabel(title: ResourceStr) {
+    Text(title)
+      .fontSize(14)
+      .fontWeight(FontWeight.Medium)
+      .fontColor($r('sys.color.font_primary'))
+  }
+
+  /** 高级过滤面板内容 */
+  @Builder
+  FilterPanelBuilder() {
+    Column({ space: 16 }) {
+      Text($r('app.string.search_filter'))
+        .fontSize(17)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('sys.color.font_primary'))
+        .width('100%')
+
+      Scroll() {
+        Column({ space: 16 }) {
+          // 排序
+          Column({ space: 8 }) {
+            this.FilterSectionLabel($r('app.string.sort_order'))
+            Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+              FilterPill({
+                text: $r('app.string.sort_date_desc'),
+                selected: searchVM.advFilter.sort === 'date_desc',
+                onPillClick: () => {
+                  searchVM.advFilter.sort = 'date_desc'
+                }
+              })
+              FilterPill({
+                text: $r('app.string.sort_date_asc'),
+                selected: searchVM.advFilter.sort === 'date_asc',
+                onPillClick: () => {
+                  searchVM.advFilter.sort = 'date_asc'
+                }
+              })
+              FilterPill({
+                text: $r('app.string.sort_popular'),
+                selected: searchVM.advFilter.sort === 'popular',
+                onPillClick: () => {
+                  searchVM.advFilter.sort = 'popular'
+                }
+              })
+            }
+          }
+          .alignItems(HorizontalAlign.Start)
+          .width('100%')
+
+          // 匹配目标
+          Column({ space: 8 }) {
+            this.FilterSectionLabel($r('app.string.match_target'))
+            Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+              FilterPill({
+                text: $r('app.string.target_partial_tags'),
+                selected: searchVM.advFilter.target === 'partial_match_for_tags',
+                onPillClick: () => {
+                  searchVM.advFilter.target = 'partial_match_for_tags'
+                }
+              })
+              FilterPill({
+                text: $r('app.string.target_exact_tags'),
+                selected: searchVM.advFilter.target === 'exact_match_for_tags',
+                onPillClick: () => {
+                  searchVM.advFilter.target = 'exact_match_for_tags'
+                }
+              })
+              FilterPill({
+                text: $r('app.string.target_title_caption'),
+                selected: searchVM.advFilter.target === 'title_and_caption',
+                onPillClick: () => {
+                  searchVM.advFilter.target = 'title_and_caption'
+                }
+              })
+              // 正文匹配仅小说搜索支持
+              if (searchVM.searchType === 'novel') {
+                FilterPill({
+                  text: $r('app.string.target_text'),
+                  selected: searchVM.advFilter.target === 'text',
+                  onPillClick: () => {
+                    searchVM.advFilter.target = 'text'
+                  }
+                })
+              }
+            }
+          }
+          .alignItems(HorizontalAlign.Start)
+          .width('100%')
+
+          // 日期范围
+          Column({ space: 8 }) {
+            this.FilterSectionLabel($r('app.string.date_range'))
+            Row({ space: 8 }) {
+              Button(searchVM.advFilter.startDate || $r('app.string.start_date'))
+                .fontSize(13)
+                .fontColor(searchVM.advFilter.startDate ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+                .backgroundColor($r('sys.color.comp_background_tertiary'))
+                .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+                .height(34)
+                .onClick(() => {
+                  this.showDatePicker(true)
+                })
+              Button(searchVM.advFilter.endDate || $r('app.string.end_date'))
+                .fontSize(13)
+                .fontColor(searchVM.advFilter.endDate ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+                .backgroundColor($r('sys.color.comp_background_tertiary'))
+                .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+                .height(34)
+                .onClick(() => {
+                  this.showDatePicker(false)
+                })
+              if (searchVM.advFilter.startDate || searchVM.advFilter.endDate) {
+                Button($r('app.string.clear_date'))
+                  .fontSize(13)
+                  .fontColor($r('sys.color.font_secondary'))
+                  .backgroundColor($r('sys.color.button_background_color_transparent'))
+                  .padding({ left: 8, right: 8, top: 7, bottom: 7 })
+                  .height(34)
+                  .onClick(() => {
+                    searchVM.advFilter.startDate = ''
+                    searchVM.advFilter.endDate = ''
+                  })
+              }
+            }
+          }
+          .alignItems(HorizontalAlign.Start)
+          .width('100%')
+
+          // 最低收藏数
+          Column({ space: 8 }) {
+            this.FilterSectionLabel($r('app.string.min_bookmark'))
+            TextInput({ text: this.minBookmarkInput, placeholder: '0' })
+              .type(InputType.Number)
+              .fontSize(14)
+              .height(40)
+              .backgroundColor($r('sys.color.comp_background_tertiary'))
+              .onChange((value: string) => {
+                this.minBookmarkInput = value
+                const n = Number.parseInt(value)
+                searchVM.advFilter.minBookmark = Number.isNaN(n) || n <= 0 ? 0 : n
+              })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .width('100%')
+
+          // R-18 内容
+          Column({ space: 8 }) {
+            this.FilterSectionLabel($r('app.string.r18_content'))
+            Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+              FilterPill({
+                text: $r('app.string.all'),
+                selected: searchVM.advFilter.r18 === 'all',
+                onPillClick: () => {
+                  searchVM.advFilter.r18 = 'all'
+                }
+              })
+              FilterPill({
+                text: $r('app.string.safe_only'),
+                selected: searchVM.advFilter.r18 === 'safe',
+                onPillClick: () => {
+                  searchVM.advFilter.r18 = 'safe'
+                }
+              })
+              FilterPill({
+                text: $r('app.string.r18_only'),
+                selected: searchVM.advFilter.r18 === 'r18',
+                onPillClick: () => {
+                  searchVM.advFilter.r18 = 'r18'
+                }
+              })
+            }
+          }
+          .alignItems(HorizontalAlign.Start)
+          .width('100%')
+
+          // AI 作品
+          Column({ space: 8 }) {
+            this.FilterSectionLabel($r('app.string.ai_content'))
+            Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+              FilterPill({
+                text: $r('app.string.all'),
+                selected: searchVM.advFilter.ai === 'all',
+                onPillClick: () => {
+                  searchVM.advFilter.ai = 'all'
+                }
+              })
+              FilterPill({
+                text: $r('app.string.exclude_ai'),
+                selected: searchVM.advFilter.ai === 'exclude',
+                onPillClick: () => {
+                  searchVM.advFilter.ai = 'exclude'
+                }
+              })
+              FilterPill({
+                text: $r('app.string.ai_only'),
+                selected: searchVM.advFilter.ai === 'only',
+                onPillClick: () => {
+                  searchVM.advFilter.ai = 'only'
+                }
+              })
+            }
+          }
+          .alignItems(HorizontalAlign.Start)
+          .width('100%')
+        }
+        .width('100%')
+      }
+      .constraintSize({ maxHeight: 460 })
+      .scrollBar(BarState.Off)
+      .width('100%')
+
+      // 底部操作按钮
+      Row({ space: 12 }) {
+        Button($r('app.string.reset_filter'))
+          .fontSize(15)
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor($r('sys.color.comp_background_list_card'))
+          .fontColor($r('sys.color.font_primary'))
+          .onClick(() => {
+            searchVM.advFilter = new SearchAdvancedFilter()
+            this.minBookmarkInput = ''
+            searchVM.doSearch(true)
+            this.showFilterPanel = false
+          })
+        Button($r('app.string.apply_filter'))
+          .fontSize(15)
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(PixState.currentThemeColor)
+          .fontColor(Color.White)
+          .onClick(() => {
+            searchVM.doSearch(true)
+            this.showFilterPanel = false
+          })
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .padding({ left: 20, right: 20, top: 16, bottom: PixState.bottomRectHeight + 12 })
+    .alignItems(HorizontalAlign.Start)
   }
 
 }

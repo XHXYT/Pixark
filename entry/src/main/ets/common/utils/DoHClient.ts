@@ -40,17 +40,22 @@ let dohSession: rcp.Session | undefined = undefined;
 
 function getDohSession(): rcp.Session {
   if (dohSession === undefined) {
-    dohSession = rcp.createSession({
-      requestConfiguration: {
-        // 4xx/5xx 也正常返回 Response，由调用方按状态码判断
-        processing: {
-          validateResponse: (_response: rcp.Response): boolean => true
-        },
-        transfer: {
-          timeout: { connectMs: 5000, transferMs: 5000 }
+    try {
+      dohSession = rcp.createSession({
+        requestConfiguration: {
+          // 4xx/5xx 也正常返回 Response，由调用方按状态码判断
+          processing: {
+            validateResponse: (_response: rcp.Response): boolean => true
+          },
+          transfer: {
+            timeout: { connectMs: 5000, transferMs: 5000 }
+          }
         }
-      }
-    });
+      });
+    } catch (e) {
+      logger.error(`create DoH session failed: ${JSON.stringify(e)}`);
+      throw e;
+    }
   }
   return dohSession;
 }

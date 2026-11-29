@@ -2,7 +2,7 @@
 import AutoTable from '../AutoTable';
 import { ValueType } from '../AbsTable';
 import { Table } from '../decorator/Decorators';
-import { Context } from '@kit.AbilityKit';
+import { common } from '@kit.AbilityKit';
 import MuteRuleInfo from '../../../entity/MuteRuleInfo';
 
 /**
@@ -11,7 +11,7 @@ import MuteRuleInfo from '../../../entity/MuteRuleInfo';
 @Table({ db: 'pixiv_manager', name: 'mute_rule' })
 export class MuteRuleTable extends AutoTable<MuteRuleInfo> {
 
-  constructor(context: Context) {
+  constructor(context: common.Context) {
     super(context, 'pixiv_manager', 'mute_rule');
   }
 

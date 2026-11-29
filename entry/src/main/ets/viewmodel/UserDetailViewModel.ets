@@ -1,6 +1,6 @@
 import { UserDetailParams } from '../common/entity/UserDetailEntity';
 import { PixState } from '../entryability/AppState';
-import { PixivIllust, PixivUser, UserDetailResponse } from '../services/PixivTypes';
+import { PixivIllust, PixivNovel, PixivUser, UserDetailResponse } from '../services/PixivTypes';
 import { createLogger } from '../common/utils/Logger';
 import { toastUtil } from '../common/utils/ToastUtils';
 import { pixiv } from '../services/PixivService';
@@ -27,10 +27,16 @@ export class UserDetailViewModel implements IIllustSwiperProvider {
   // --- 作品相关 ---
   @Trace userIllusts: PixivIllust[] = [];
   @Trace isIllustLoading: boolean = false;
-  /** 作品类型筛选：插画作 / 漫画作（pixiv 接口两者独立查询） */
-  @Trace worksType: 'illust' | 'manga' = 'illust';
+  /** 作品类型筛选：插画作 / 漫画作 / 小说（pixiv 接口各自独立查询） */
+  @Trace worksType: 'illust' | 'manga' | 'novel' = 'illust';
   private nextIllustUrl: string = '';
   private currentUserId: number = 0;
+
+  // --- 用户小说相关 ---
+  @Trace userNovels: PixivNovel[] = [];
+  @Trace isNovelLoading: boolean = false;
+  private nextNovelUrl: string = '';
+  private hasLoadedNovels: boolean = false;
 
   // --- 收藏相关 ---
   @Trace userBookmarks: PixivIllust[] = [];
@@ -56,7 +62,9 @@ export class UserDetailViewModel implements IIllustSwiperProvider {
 
   // 动态判断当前列表是否还有更多数据
   get hasMore(): boolean {
-    if (this.tabIndex === 0) return !!this.nextIllustUrl;     // 作品
+    if (this.tabIndex === 0) {
+      return this.worksType === 'novel' ? !!this.nextNovelUrl : !!this.nextIllustUrl; // 作品
+    }
     if (this.tabIndex === 1) return !!this.nextBookmarkUrl;   // 收藏
     return false; // 详情 Tab
   }
@@ -78,12 +86,15 @@ export class UserDetailViewModel implements IIllustSwiperProvider {
 
     this.nextIllustUrl = '';         // 重置作品分页
     this.nextBookmarkUrl = '';       // 重置收藏分页
+    this.nextNovelUrl = '';          // 重置小说分页
+    this.userNovels = [];            // 清空小说列表
 
     this.hasLoadedIllusts = false;   // 重置“已加载”标志位
     this.hasLoadedBookmarks = false; // 重置“已加载”标志位
+    this.hasLoadedNovels = false;    // 重置“已加载”标志位
     this.tabIndex = 0;               // 默认回到第一个 Tab (作品)
-    // 按来源作品类型定位筛选：插画详情进入显示插画，漫画详情进入显示漫画
-    this.worksType = params.worksType === 'manga' ? 'manga' : 'illust';
+    // 按来源作品类型定位筛选：插画详情进入显示插画，漫画详情进入显示漫画，小说详情进入显示小说
+    this.worksType = params.worksType === 'manga' ? 'manga' : (params.worksType === 'novel' ? 'novel' : 'illust');
     this.currentUserId = userId;     // 记录当前用户 ID（详情未加载完成时切换类型用）
     // 页面初始化
     logger.debug(`[onReady] Start. UserId: ${userId}, HasPreUserData:${!!params.user}`);
@@ -95,9 +106,13 @@ export class UserDetailViewModel implements IIllustSwiperProvider {
     }
     // 加载用户详细资料
     this.loadUserDetail(userId);
-    // 预加载第一个 Tab 的数据（作品）
+    // 预加载第一个 Tab 的数据（作品，按来源类型分流）
     if (this.tabIndex === 0) {
-      this.loadUserIllusts(userId);
+      if (this.worksType === 'novel') {
+        this.loadUserNovels(userId);
+      } else {
+        this.loadUserIllusts(userId);
+      }
     }
   }
 
@@ -141,7 +156,9 @@ export class UserDetailViewModel implements IIllustSwiperProvider {
     logger.debug(`[loadUserIllusts] ${isLoadMore ? 'LoadMore' : 'Init'}. UserId: ${userId}, NextUrl: ${url ? 'Exists' : 'None'}`);
 
     try {
-      const data = await pixiv.getUserIllusts(userId, this.worksType, url);
+      // worksType 为小说时插画接口不适用（switchWorksType 已分流，此处仅插画/漫画）
+      const type: 'illust' | 'manga' = this.worksType === 'manga' ? 'manga' : 'illust';
+      const data = await pixiv.getUserIllusts(userId, type, url);
       const newIllusts = muteFilter.filterIllusts(data.illusts || []);
 
       if (isLoadMore) {
@@ -158,6 +175,30 @@ export class UserDetailViewModel implements IIllustSwiperProvider {
       logger.error(`[loadUserIllusts] Failed: ${JSON.stringify(e)}`);
     } finally {
       this.isIllustLoading = false;
+    }
+  }
+
+  /** 用户的小说列表（作品页签 - 小说类型） */
+  async loadUserNovels(userId: number, url?: string) {
+    const isLoadMore = !!url;
+    if (!isLoadMore && this.hasLoadedNovels) {
+      return;
+    }
+    this.isNovelLoading = true;
+    try {
+      const data = await pixiv.getUserNovels(userId, url);
+      const newNovels = muteFilter.filterNovels(data.novels || []);
+      if (isLoadMore) {
+        this.userNovels.push(...newNovels);
+      } else {
+        this.userNovels = newNovels;
+      }
+      this.nextNovelUrl = data.next_url || '';
+      this.hasLoadedNovels = true;
+    } catch (e) {
+      logger.error(`[loadUserNovels] Failed: ${JSON.stringify(e)}`);
+    } finally {
+      this.isNovelLoading = false;
     }
   }
 
@@ -201,14 +242,18 @@ export class UserDetailViewModel implements IIllustSwiperProvider {
       return;
     }
     if (index === 0) {
-      this.loadUserIllusts(userId);
+      if (this.worksType === 'novel') {
+        this.loadUserNovels(userId);
+      } else {
+        this.loadUserIllusts(userId);
+      }
     } else if (index === 1) {
       this.loadUserBookmarks(userId);
     }
   }
 
-  /** 切换作品类型（插画/漫画）：重置作品列表并按新类型重新加载 */
-  switchWorksType(type: 'illust' | 'manga') {
+  /** 切换作品类型（插画/漫画/小说）：重置对应列表并按新类型重新加载 */
+  switchWorksType(type: 'illust' | 'manga' | 'novel') {
     if (this.worksType === type) {
       return;
     }
@@ -216,6 +261,13 @@ export class UserDetailViewModel implements IIllustSwiperProvider {
     const userId = this.userData?.user.id ?? this.currentUserId;
     if (!userId) {
       logger.warn(`[switchWorksType] No userId found.`);
+      return;
+    }
+    if (type === 'novel') {
+      this.userNovels = [];
+      this.nextNovelUrl = '';
+      this.hasLoadedNovels = false;
+      this.loadUserNovels(userId);
       return;
     }
     this.userIllusts = [];
@@ -284,7 +336,9 @@ export class UserDetailViewModel implements IIllustSwiperProvider {
 
     this.isLoadingMore = true;
     try {
-      if (this.tabIndex === 0 && this.nextIllustUrl) {
+      if (this.tabIndex === 0 && this.worksType === 'novel' && this.nextNovelUrl) {
+        await this.loadUserNovels(userId, this.nextNovelUrl);
+      } else if (this.tabIndex === 0 && this.nextIllustUrl) {
         await this.loadUserIllusts(userId, this.nextIllustUrl);
       } else if (this.tabIndex === 1 && this.nextBookmarkUrl) {
         await this.loadUserBookmarks(userId, this.nextBookmarkUrl);

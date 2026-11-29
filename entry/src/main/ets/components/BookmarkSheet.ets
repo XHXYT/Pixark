@@ -1,5 +1,7 @@
 import { PixState } from '../entryability/AppState';
 import { LengthMetrics } from '@kit.ArkUI';
+import { bookTagStore } from '../services/BookTagStore';
+import BookTagInfo from '../common/entity/BookTagInfo';
 
 /** 收藏弹层确认结果 */
 export interface BookmarkResult {
@@ -19,6 +21,8 @@ export struct BookmarkSheet {
   @Param tagCandidates: string[] = [];
   /** 默认是否私密（跟随「默认私密收藏」设置） */
   @Param defaultPrivate: boolean = false;
+  /** 标签归属模式：illust 插画 / novel 小说（决定列出哪边的收藏标签） */
+  @Param mode: 'illust' | 'novel' = 'illust';
   /** 确认收藏 */
   @Event onConfirm: (result: BookmarkResult) => void = () => {
   };
@@ -30,9 +34,15 @@ export struct BookmarkSheet {
   @Local selectedTags: string[] = [];
   @Local customTag: string = '';
   @Local extraTags: string[] = [];
+  /** 本地已收藏标签（BookTagStore），并入候选 */
+  @Local storeTags: string[] = [];
 
   aboutToAppear(): void {
     this.isPrivate = this.defaultPrivate;
+    bookTagStore.list(this.mode).then((items: BookTagInfo[]) => {
+      this.storeTags = items.map((t: BookTagInfo): string => t.name);
+    }).catch(() => {
+    });
   }
 
   build() {
@@ -152,9 +162,15 @@ export struct BookmarkSheet {
     })
   }
 
-  /** 候选标签 = 作品标签 + 已添加的自定义标签 */
+  /** 候选标签 = 作品标签 + 已添加的自定义标签 + 本地已收藏标签（去重） */
   private get allTags(): string[] {
-    return [...this.tagCandidates, ...this.extraTags];
+    const merged = [...this.tagCandidates, ...this.extraTags];
+    this.storeTags.forEach((t: string) => {
+      if (!merged.includes(t)) {
+        merged.push(t);
+      }
+    });
+    return merged;
   }
 
   private toggleTag(tag: string): void {

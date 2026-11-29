@@ -1,9 +1,40 @@
 import { createLogger } from '../common/utils/Logger';
-import { toastUtil } from '../common/utils/ToastUtils';
 import { pixiv } from '../services/PixivService';
 import { PixivComment } from '../services/PixivTypes';
+import { EmojiBitmapStore } from '../reader/NovelEmojiText';
+import { imageCache, CachedImage } from '../services/direct/ImageCache';
+import { pixivEmojiUrl, splitCommentStampRuns, StampRun } from '../common/utils/PixivEmoji';
 
 const logger = createLogger('CommentViewModel');
+
+/**
+ * 评论 UI 模型：包装 API 原始评论对象。
+ * PixivComment 是普通 interface（JSON 解析产物），对其属性的变更无法被 V2 观察体系感知，
+ * 楼中楼加载状态（replies/loading/nextUrl）提取为 @Trace 字段才能驱动 UI 刷新。
+ */
+@ObservedV2
+export class CommentItem {
+  /** API 原始评论（不可变展示字段：user/comment/date/stamp/parent_comment 等） */
+  raw: PixivComment;
+
+  /** 楼中楼子评论 */
+  @Trace replies: PixivComment[] = [];
+
+  /** 子评论下一页 URL */
+  @Trace repliesNextUrl: string | null = null;
+
+  /** 子评论加载中 */
+  @Trace isLoadingReplies: boolean = false;
+
+  constructor(raw: PixivComment) {
+    this.raw = raw;
+  }
+
+  /** 是否有楼中楼（API 标记或已拉取到子评论） */
+  get hasReplies(): boolean {
+    return this.raw.has_replies === true || this.replies.length > 0;
+  }
+}
 
 @ObservedV2
 export class CommentViewModel {
@@ -12,7 +43,7 @@ export class CommentViewModel {
   private type: 'illust' | 'novel' = 'illust';
 
   // 评论列表数据
-  @Trace comments: PixivComment[] = [];
+  @Trace comments: CommentItem[] = [];
 
   // 分页 URL
   @Trace nextUrl: string | null = null;
@@ -22,10 +53,15 @@ export class CommentViewModel {
   @Trace isFetchingMore: boolean = false;
 
   // 回复目标（为 null 表示直接评论作品）
-  @Trace replyTarget: PixivComment | null = null;
+  @Trace replyTarget: CommentItem | null = null;
 
   // 输入框内容
   @Trace inputText: string = '';
+
+  /** 评论行内表情/贴图位图（key = 表情名或 stamp_url；s.pximg.net 被 SNI 阻断，统一走 imageCache 直连） */
+  readonly emojiBitmaps: EmojiBitmapStore = new EmojiBitmapStore();
+  /** 位图在途请求去重 */
+  private readonly emojiInflight: Set<string> = new Set<string>();
 
   /**
    * 初始化，加载第一页评论
@@ -60,11 +96,12 @@ export class CommentViewModel {
       );
 
       if (isRefresh) {
-        this.comments = res.comments;
+        this.comments = res.comments.map((c: PixivComment): CommentItem => new CommentItem(c));
       } else {
-        this.comments.push(...res.comments);
+        this.comments.push(...res.comments.map((c: PixivComment): CommentItem => new CommentItem(c)));
       }
       this.nextUrl = res.next_url;
+      this.collectCommentStamps();
     } catch (e) {
       logger.error('fetchComments error:', e);
     } finally {
@@ -75,22 +112,22 @@ export class CommentViewModel {
 
   /**
    * 获取子评论 (楼中楼)
-   * @param parentCommentId 父评论 ID
+   * @param commentId 父评论 ID
    */
   async fetchCommentReplies(commentId: number) {
-    const comment = this.comments.find(c => c.id === commentId);
+    const comment = this.comments.find(c => c.raw.id === commentId);
     if (!comment) return;
 
-    // 初始化 replies 数组和加载状态
-    if (!comment.replies) comment.replies = [];
+    // 防止重复点击重复拉取
+    if (comment.isLoadingReplies) return;
+
     comment.isLoadingReplies = true;
 
     try {
-      // ✅ 调用合并后的接口
       const res = await pixiv.getCommentReplies(this.type, commentId);
       comment.replies.push(...res.comments);
       comment.repliesNextUrl = res.next_url;
-      comment.has_replies = true; // 标记已拉取
+      this.collectCommentStamps();
     } catch (e) {
       logger.error('fetchCommentReplies error:', e);
     } finally {
@@ -105,8 +142,7 @@ export class CommentViewModel {
     if (this.inputText.trim().length === 0) return;
 
     try {
-      const parentId = this.replyTarget?.id;
-      // ✅ 调用合并后的接口
+      const parentId = this.replyTarget?.raw.id;
       await pixiv.addComment(this.type, this.targetId, this.inputText, parentId);
 
       this.inputText = '';
@@ -121,7 +157,7 @@ export class CommentViewModel {
   /**
    * 设置回复目标
    */
-  setReplyTarget(comment: PixivComment) {
+  setReplyTarget(comment: CommentItem) {
     this.replyTarget = comment;
   }
 
@@ -130,6 +166,45 @@ export class CommentViewModel {
    */
   cancelReply() {
     this.replyTarget = null;
+  }
+
+  /** 扫描全部已加载评论，预取行内表情与贴图位图 */
+  private collectCommentStamps(): void {
+    this.comments.forEach((item: CommentItem): void => {
+      this.collectFromComment(item.raw);
+      item.replies.forEach((reply: PixivComment): void => {
+        this.collectFromComment(reply);
+      });
+    });
+  }
+
+  /** 收集单条评论涉及的位图（行内 `(name)` 表情 + stamp 贴图） */
+  private collectFromComment(comment: PixivComment): void {
+    splitCommentStampRuns(comment.comment).forEach((run: StampRun): void => {
+      if (run.stampName !== '') {
+        this.ensureEmojiBitmap(run.stampName, pixivEmojiUrl(run.stampName));
+      }
+    });
+    if (comment.stamp !== null) {
+      this.ensureEmojiBitmap(comment.stamp.stamp_url, comment.stamp.stamp_url);
+    }
+  }
+
+  /** 位图入仓（去重 + 失败静默） */
+  private ensureEmojiBitmap(key: string, url: string): void {
+    if (url === '' || this.emojiBitmaps.has(key) || this.emojiInflight.has(key)) {
+      return;
+    }
+    this.emojiInflight.add(key);
+    imageCache.load(url, 120)
+      .then((cached: CachedImage): void => {
+        this.emojiBitmaps.put(key, cached.pixelMap);
+        this.emojiInflight.delete(key);
+      })
+      .catch((e: Error): void => {
+        logger.warn(`load comment stamp ${key} failed: ${e}`);
+        this.emojiInflight.delete(key);
+      });
   }
 
 }

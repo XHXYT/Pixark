@@ -1,6 +1,7 @@
 import UIConstants from "../common/constants/UIConstants"
 import { PixState } from "../entryability/AppState"
 import { KeyCode } from "@kit.InputKit"
+import { batchSelect } from './BatchSelect'
 
 
 @ComponentV2
@@ -52,11 +53,21 @@ export struct NaviContainer {
     .padding((this.hideTitleBar || !this.title) ? undefined : { top: PixState.topRectHeight || 12 })
     .title({ main: this.title, sub: this.subTitle }, { backgroundColor: Color.Transparent })
     .onBackPressed(() => {
+      // 批量选择模式：返回先退出选择，不退出页面
+      if (batchSelect.active) {
+        batchSelect.cancel()
+        return true
+      }
       return this.onBackPressed()
     })
     .onKeyEvent((event: KeyEvent) => {
       if (event.type === KeyType.Down) {
         if (event.keyCode === KeyCode.KEYCODE_ESCAPE) {
+          // 批量选择模式：ESC 先退出选择，不弹栈
+          if (batchSelect.active) {
+            batchSelect.cancel()
+            return
+          }
           if (!this.onBackPressed()) {
             this.pageStack.pop()
           }

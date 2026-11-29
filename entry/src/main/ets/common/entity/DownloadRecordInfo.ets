@@ -89,6 +89,13 @@ export default class DownloadRecordInfo {
   savedToGallery: boolean = false;
 
   /**
+   * 作品类型：'illust'（默认，插画/漫画/动图下载）或 'novel'（小说正文缓存）
+   * 旧数据无该列，读出为 null，调用方按 'illust' 处理
+   */
+  @Column({ name: 'work_type', type: 'TEXT' })
+  work_type: string = 'illust';
+
+  /**
    * 创建时间
    */
   @Column({ name: 'create_time', type: 'INTEGER', notNull: true })

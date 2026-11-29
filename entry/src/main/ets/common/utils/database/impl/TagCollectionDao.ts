@@ -1,6 +1,6 @@
 /*
 
-import { Context } from '@kit.AbilityKit';
+import { common } from '@kit.AbilityKit';
 import { Table } from '../decorator/Decorators';
 import AutoTable from '../AutoTable';
 import { ValueType } from '@kit.ArkData';
@@ -16,7 +16,7 @@ const logger = createLogger('TagCollectionTable');
 @Table({ db: 'pixiv_manager', name: 'tag_collection' })
 export class TagCollectionTable extends AutoTable<TagCollectionInfo> {
 
-  constructor(context: Context) {
+  constructor(context: common.Context) {
     super(context, 'pixiv_manager', 'video_collection');
   }
 
