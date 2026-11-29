@@ -209,6 +209,14 @@ struct AboutPage {
         id: 'thanks_pixivpy',
         onChange: () => { JumpUtil.goToWeb('https://github.com/upbit/pixivpy') }
       }),
+      new CustomItemInfo({
+        icon: $rawfile('fqhouseoh.png'),
+        title: 'FQHouseOH',
+        subtitle: '小说阅读器引擎与仿真翻页移植来源',
+        type: ItemActionType.ROUTER,
+        id: 'thanks_fqhouseoh',
+        onChange: () => { JumpUtil.goToWeb('https://github.com/crazypig321/FQHouseOH') }
+      }),
 
       // 法律声明组
       new CustomItemInfo({ id: 'legal', title: $r('app.string.legal'), type: ItemActionType.GROUP }),
