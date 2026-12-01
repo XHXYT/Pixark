@@ -48,7 +48,8 @@ struct UserSettings {
         value: UISettings.language,
         menuOptions: [
           new MenuOption('zh-CN', $r('app.string.zh_cn')),
-          new MenuOption('en', 'English')
+          new MenuOption('en', 'English'),
+          new MenuOption('ja', '日本語')
         ],
         onChange: (value) => {
           UISettings.language = value as string
