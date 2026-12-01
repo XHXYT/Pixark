@@ -110,6 +110,11 @@ struct IllustDetail {
             this.showMenu = false
             this.downloadUgoiraGif()
           })
+        MenuItem({ content: $r('app.string.ugoira_zip_menu') })
+          .onClick(() => {
+            this.showMenu = false
+            this.exportUgoiraZip()
+          })
       }
       // 下载快捷入口：多图显示"下载全部图片"，单图显示"下载图片"（动图走专属 GIF 项）
       if (this.currentIllust && this.currentIllust.type !== 'ugoira') {
@@ -180,6 +185,13 @@ struct IllustDetail {
     const illust = this.currentIllust
     if (!illust) return
     downloaderVM.addUgoiraGifTask(_PixState.Context, illust)
+  }
+
+  /** 导出动图原始帧 ZIP（官方 zip 包直接经文档选择器另存） */
+  private exportUgoiraZip(): void {
+    const illust = this.currentIllust
+    if (!illust) return
+    downloaderVM.exportUgoiraZip(illust)
   }
 
   /** 追更当前作品所属的漫画系列（成功后漫画页在追列表会同步刷新） */

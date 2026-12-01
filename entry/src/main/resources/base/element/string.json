@@ -1406,6 +1406,22 @@
       "value": "动图合成失败"
     },
     {
+      "name": "ugoira_zip_menu",
+      "value": "导出原始帧 ZIP"
+    },
+    {
+      "name": "ugoira_zip_processing",
+      "value": "正在获取原始帧包..."
+    },
+    {
+      "name": "ugoira_zip_success",
+      "value": "原始帧 ZIP 已保存"
+    },
+    {
+      "name": "ugoira_zip_failed",
+      "value": "原始帧导出失败"
+    },
+    {
       "name": "add",
       "value": "添加"
     },

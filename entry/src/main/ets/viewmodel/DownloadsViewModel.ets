@@ -843,6 +843,38 @@ export class DownloadsViewModel {
   }
 
   /**
+   * 动图（ugoira）原始帧 ZIP 导出：
+   * 官方 zip（metadata.zip_urls，含全部原始帧 jpg）直接经文档选择器另存，
+   * 无损、不转码、不占 CPU；不入下载管理列表（zip 无法进相册）。
+   */
+  async exportUgoiraZip(illustInfo: PixivIllust): Promise<void> {
+    try {
+      toastUtil.showToast({ message: $r('app.string.ugoira_zip_processing') });
+      const meta = await pixiv.getUgoiraMetadata(illustInfo.id);
+      const zipBytes = await pixiv.fetchBytes(meta.zip_urls.medium);
+      const fileName = this._generateSafeFileName(illustInfo, `ugoira_p0_${illustInfo.id}.zip`);
+      const saveOptions = new picker.DocumentSaveOptions();
+      saveOptions.newFileNames = [fileName];
+      const documentViewPicker = new picker.DocumentViewPicker();
+      const uris: Array<string> = await documentViewPicker.save(saveOptions);
+      if (!uris || uris.length === 0) {
+        return;
+      }
+      const out = fs.openSync(uris[0], fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+      try {
+        fs.writeSync(out.fd, zipBytes);
+        fs.fsyncSync(out.fd);
+      } finally {
+        try { fs.closeSync(out); } catch (e) { /* ignore */ }
+      }
+      toastUtil.showToast({ message: $r('app.string.ugoira_zip_success') });
+    } catch (e) {
+      logger.error(`export ugoira zip failed: ${illustInfo.id}`, e);
+      toastUtil.showToast({ message: $r('app.string.ugoira_zip_failed') });
+    }
+  }
+
+  /**
    * 小说下载登记：正文/详情缓存已由调用方写盘（novel_cache），
    * 这里写一条“已完成”的下载管理记录（点击可回小说详情离线阅读）。
    * 已有同小说记录时仅提示不重复入库。
