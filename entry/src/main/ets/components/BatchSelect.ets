@@ -4,10 +4,19 @@ import { createLogger } from "../common/utils/Logger"
 import { toastUtil } from "../common/utils/ToastUtils"
 import { downloaderVM, IllustBatchResult } from "../viewmodel/DownloadsViewModel"
 import { batchDownloadNovel, NovelBatchResult } from "../viewmodel/NovelBatchDownload"
+import { pixiv } from "../services/PixivService"
 import { ComponentContent } from '@kit.ArkUI'
 import { BusinessError } from '@kit.BasicServicesKit'
 
 const logger = createLogger('BatchSelect')
+
+/** 批量选择扩展能力（收藏管理场景使用） */
+export interface BatchSelectExtras {
+  /** 底部操作条追加「取消收藏」按钮 */
+  withUnfavorite?: boolean
+  /** 取消收藏成功后的回调（如刷新收藏列表） */
+  onUnfavorited?: () => void
+}
 
 /**
  * 批量选择会话（全局单例，插画瀑布流 / 小说列表共用）
@@ -21,7 +30,11 @@ export class BatchSelectSession {
   @Trace selectedIds: Set<number> = new Set()
   /** 下载进度文本（"k/N"，空串隐藏） */
   @Trace progressText: string = ''
-  /** 当前选择的作品类型 */
+  /** 当前进行中的批量操作（'download' / 'unfavorite' / ''），控制操作条进度文本归属 */
+  @Trace runningOp: string = ''
+  /** 当前批量操作条附加「取消收藏」按钮（收藏管理场景） */
+  @Trace withUnfavorite: boolean = false
+  /** 当前类型对应列表的长度（全选/清空判断用） */
   kind: 'illust' | 'novel' = 'illust'
   /** 列表提供者（激活时由所属视图传入，读取时取最新数组，避免加载更多后引用过期） */
   private illustProvider: (() => PixivIllust[]) | null = null
@@ -29,6 +42,8 @@ export class BatchSelectSession {
   private ui: UIContext | null = null
   private content: ComponentContent<BatchSelectSession> | null = null
   private downloading: boolean = false
+  private unfavoriting: boolean = false
+  private onUnfavorited: (() => void) | null = null
 
   @Computed
   get count(): number {
@@ -44,24 +59,26 @@ export class BatchSelectSession {
   }
 
   /** 长按激活（插画）：选中首张并弹出底部悬浮操作条 */
-  activate(ui: UIContext, provider: () => PixivIllust[], firstId: number): void {
+  activate(ui: UIContext, provider: () => PixivIllust[], firstId: number, extras?: BatchSelectExtras): void {
     this.kind = 'illust'
     this.illustProvider = provider
     this.novelProvider = null
-    this.beginActivate(ui, firstId)
+    this.beginActivate(ui, firstId, extras)
   }
 
   /** 长按激活（小说）：选中首篇并弹出底部悬浮操作条 */
-  activateNovel(ui: UIContext, provider: () => PixivNovel[], firstId: number): void {
+  activateNovel(ui: UIContext, provider: () => PixivNovel[], firstId: number, extras?: BatchSelectExtras): void {
     this.kind = 'novel'
     this.novelProvider = provider
     this.illustProvider = null
-    this.beginActivate(ui, firstId)
+    this.beginActivate(ui, firstId, extras)
   }
 
   /** 激活公共流程：勾选首项并确保悬浮操作条已弹出 */
-  private beginActivate(ui: UIContext, firstId: number): void {
+  private beginActivate(ui: UIContext, firstId: number, extras?: BatchSelectExtras): void {
     this.selectedIds = new Set<number>([firstId])
+    this.withUnfavorite = extras?.withUnfavorite === true
+    this.onUnfavorited = extras?.onUnfavorited ?? null
     this.active = true
     if (!this.content) {
       this.ui = ui
@@ -115,6 +132,8 @@ export class BatchSelectSession {
   cancel(): void {
     this.active = false
     this.selectedIds = new Set<number>()
+    this.withUnfavorite = false
+    this.onUnfavorited = null
     if (this.content && this.ui) {
       this.ui.getPromptAction().closeCustomDialog(this.content)
         .catch((e: BusinessError): void => {
@@ -125,12 +144,59 @@ export class BatchSelectSession {
     }
   }
 
+  /** 批量取消收藏所选作品（插画/小说各自走删除接口），完成后刷新列表并退出选择 */
+  async unfavorite(): Promise<void> {
+    if (this.unfavoriting || this.downloading) {
+      return
+    }
+    this.unfavoriting = true
+    this.runningOp = 'unfavorite'
+    try {
+      const ids: number[] = Array.from(this.selectedIds)
+      let ok = 0
+      let failed = 0
+      for (let i = 0; i < ids.length; i++) {
+        this.progressText = `${i + 1}/${ids.length}`
+        try {
+          if (this.kind === 'novel') {
+            await pixiv.deleteNovelBookmark(ids[i])
+          } else {
+            await pixiv.deleteBookmark(ids[i])
+          }
+          ok++
+        } catch (e) {
+          failed++
+          logger.error(`batch unfavorite failed: ${ids[i]}, ${JSON.stringify(e)}`)
+        }
+      }
+      let message: string
+      if (ok > 0 && failed > 0) {
+        message = `已取消收藏 ${ok} 项，${failed} 项失败`
+      } else if (ok > 0) {
+        message = `已取消收藏 ${ok} 项`
+      } else {
+        message = '取消收藏失败，请稍后重试'
+      }
+      toastUtil.showToast({ message })
+      logger.info(`batch unfavorite: ${ids.length} selected, ok=${ok}, failed=${failed}`)
+      if (ok > 0 && this.onUnfavorited !== null) {
+        this.onUnfavorited()
+      }
+    } finally {
+      this.unfavoriting = false
+      this.progressText = ''
+      this.runningOp = ''
+      this.cancel()
+    }
+  }
+
   /** 批量下载所选作品（插画全页入队 / 小说逐章缓存登记），完成后退出选择 */
   async download(): Promise<void> {
-    if (this.downloading) {
+    if (this.downloading || this.unfavoriting) {
       return
     }
     this.downloading = true
+    this.runningOp = 'download'
     try {
       if (this.kind === 'novel') {
         await this.downloadNovels()
@@ -140,6 +206,7 @@ export class BatchSelectSession {
     } finally {
       this.downloading = false
       this.progressText = ''
+      this.runningOp = ''
       this.cancel()
     }
   }
@@ -241,7 +308,7 @@ struct BatchSelectBar {
         SymbolGlyph($r('sys.symbol.circle_and_arrow_down_fill'))
           .fontSize(18)
           .fontColor([Color.White])
-        Text(batchSelect.progressText !== '' ? batchSelect.progressText : '下载')
+        Text(batchSelect.progressText !== '' && batchSelect.runningOp === 'download' ? batchSelect.progressText : '下载')
           .fontSize(14)
           .fontColor(Color.White)
       }
@@ -251,6 +318,23 @@ struct BatchSelectBar {
       .onClick(() => {
         batchSelect.download()
       })
+      // 收藏管理场景：附加「取消收藏」按钮（红色，破坏性操作）
+      if (batchSelect.withUnfavorite) {
+        Row({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.trash'))
+            .fontSize(16)
+            .fontColor([Color.White])
+          Text(batchSelect.progressText !== '' && batchSelect.runningOp === 'unfavorite' ? batchSelect.progressText : '取消收藏')
+            .fontSize(14)
+            .fontColor(Color.White)
+        }
+        .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+        .backgroundColor('#E84026')
+        .borderRadius(20)
+        .onClick(() => {
+          batchSelect.unfavorite()
+        })
+      }
     }
     .padding({ left: 12, right: 12, top: 8, bottom: 8 })
     .backgroundColor($r('sys.color.comp_background_primary'))

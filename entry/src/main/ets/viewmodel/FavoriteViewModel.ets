@@ -349,6 +349,19 @@ class FavoriteViewModel implements IIllustSwiperProvider {
   }
 
   // --- 交互逻辑 ---
+  /** 批量取消收藏后刷新收藏列表（按当前模式重载收藏 Tab 数据源） */
+  async reloadAfterUnfavorite(): Promise<void> {
+    if (appSettings.novel_mode) {
+      if (this.mainTabIndex !== 1) return
+      this.hasLoadedCollectionNovels = false
+      await this.loadCollectionNovelData()
+    } else {
+      if (this.mainTabIndex !== 1) return
+      this.hasLoadedCollection = false
+      await this.loadCollectionData()
+    }
+  }
+
   handleMainTabChange(index: number) {
     if (this.mainTabIndex === index) return;
     this.mainTabIndex = index;

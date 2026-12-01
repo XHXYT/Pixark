@@ -14,8 +14,13 @@ export struct NovelListView {
   @Param novelList: PixivNovel[] = []
   @Param contentEndOffset: number = 0
   @Param nestedScroll: NestedScrollOptions | undefined = undefined
+  // 收藏管理场景：批量选择操作条附加「取消收藏」按钮
+  @Param withUnfavorite: boolean = false
+
   @Event onItemClick: (novel: PixivNovel) => void
   @Event onReachEnd: () => void
+  @Event onUnfavorited: () => void = () => {
+  }
 
   aboutToDisappear(): void {
     // 页面退出时同步收起批量选择悬浮条
@@ -137,7 +142,11 @@ export struct NovelListView {
     .gesture(LongPressGesture()
       .onAction(() => {
         // 长按进入多选并勾选当前条目（传列表提供者：加载更多换数组后仍取最新）
-        batchSelect.activateNovel(this.getUIContext(), (): PixivNovel[] => this.novelList, novel.id)
+        batchSelect.activateNovel(this.getUIContext(), (): PixivNovel[] => this.novelList, novel.id,
+          this.withUnfavorite ? {
+            withUnfavorite: true,
+            onUnfavorited: (): void => this.onUnfavorited()
+          } : undefined)
       }))
   }
 

@@ -26,9 +26,13 @@ export struct WaterFlowView {
   // 嵌套非自滚场景（外层 List 滚动）传 false：关闭瀑布流自身裁剪，阴影才能画进左右留白；
   // 自身滚动的页面（喜欢/排行）必须保持 true，否则滚动内容会溢出到顶部控件上
   @Param clipContent: boolean = true
+  // 收藏管理场景：批量选择操作条附加「取消收藏」按钮
+  @Param withUnfavorite: boolean = false
 
   @Event onCardClick: (illust: PixivIllust) => void
   @Event onReachEnd: () => void
+  @Event onUnfavorited: () => void = () => {
+  }
 
   aboutToDisappear(): void {
     // 页面退出时同步收起批量选择悬浮条
@@ -100,7 +104,11 @@ export struct WaterFlowView {
           .gesture(LongPressGesture()
             .onAction(() => {
               // 长按进入多选并勾选当前卡片（传列表提供者：加载更多换数组后仍取最新）
-              batchSelect.activate(this.getUIContext(), (): PixivIllust[] => this.illustList, illust.id)
+              batchSelect.activate(this.getUIContext(), (): PixivIllust[] => this.illustList, illust.id,
+                this.withUnfavorite ? {
+                  withUnfavorite: true,
+                  onUnfavorited: (): void => this.onUnfavorited()
+                } : undefined)
             }))
         }
       }, (iilust: PixivIllust) => `${iilust.id}${iilust.title}`)

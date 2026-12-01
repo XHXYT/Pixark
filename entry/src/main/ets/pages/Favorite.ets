@@ -153,7 +153,9 @@ export struct Favorite {
                   illustList: favVM.currentIllustList,
                   nestedScroll: this.nestedScrollOptions,
                   clipContent: false,
+                  withUnfavorite: name === 'collection',
                   onCardClick: (illust) => { favVM.handleIllustClick(illust); },
+                  onUnfavorited: () => { favVM.reloadAfterUnfavorite(); },
                   onReachEnd: () => { favVM.loadMore(); }
                 })
               }
@@ -182,8 +184,10 @@ export struct Favorite {
             NovelListView({
               contentEndOffset: this.parseBarHeightValue(PixState.TabBarHeight),
               novelList: favVM.currentNovels,
+              withUnfavorite: name === 'collection',
               onItemClick: (novel: PixivNovel) => {
               },
+              onUnfavorited: () => { favVM.reloadAfterUnfavorite(); },
               onReachEnd: () => { favVM.loadMore(); }
             })
           }
