@@ -957,6 +957,12 @@ struct NovelDetail {
       this.LoadingView($r('app.string.content_loading'))
     }
   }
+  /** 阅读器强调色：设置了自定义主题色时优先，否则用阅读主题自带 accent */
+  private readerAccent(): string {
+    return UISettings.theme_color.length > 0 ? UISettings.theme_color
+      : getThemeConfig(UISettings.reading_color_mode).accent;
+  }
+
   // 分页槽位：正文画布
   @Builder
   renderPageSlot(slot: number) {
@@ -972,7 +978,7 @@ struct NovelDetail {
       emojiStore: this.vm !== null ? this.vm.emojiBitmaps : null,
       emojiNamesResolver: (paraIndex: number): string[] => this.emojiNamesOfPara(paraIndex),
       jumpResolver: (paraIndex: number): number => this.jumpTargetOfPara(paraIndex),
-      linkColor: getThemeConfig(UISettings.reading_color_mode).accent,
+      linkColor: this.readerAccent(),
       onJumpTap: (targetPara: number): void => {
         this.jumpPagedToPara(targetPara);
       },
@@ -1025,7 +1031,7 @@ struct NovelDetail {
               Text(paragraph.text)
                 .fontSize(this.vm!.fontSize)
                 .lineHeight(this.vm!.fontSize * this.vm!.lineHeight)
-                .fontColor(getThemeConfig(UISettings.reading_color_mode).accent)
+                .fontColor(this.readerAccent())
                 .width('100%')
                 .textIndent(this.vm!.fontSize * 2)
                 .margin({ bottom: this.vm!.fontSize * 0.3 })

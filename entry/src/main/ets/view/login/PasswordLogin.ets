@@ -254,7 +254,7 @@ struct PasswordLoginComponent {
       LoadingProgress()
         .width(48)
         .height(48)
-        .color('#0096FA')
+        .color(PixState.currentThemeColor)
 
       Text(this.loadMessage)
         .fontSize(16)

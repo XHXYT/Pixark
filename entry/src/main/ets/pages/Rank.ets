@@ -77,7 +77,7 @@ export struct Rank {
           ForEach(rankVM.activeTabs, (tab: RankTab) => {
             Text(tab.label)
               .fontSize(16)
-              .fontColor(rankVM.currentMode === tab.key ? $r('sys.color.ohos_id_color_emphasize') : $r('sys.color.font_primary'))
+              .fontColor(rankVM.currentMode === tab.key ? PixState.currentThemeColor : $r('sys.color.font_primary'))
               .fontWeight(rankVM.currentMode === tab.key ? FontWeight.Bold : FontWeight.Normal)
               .onClick(() => {
                 rankVM.changeMode(tab.key)
@@ -103,6 +103,9 @@ export struct Rank {
           end: new Date(2100, 11, 31),
           selected: this.selectedDate,
           showTime: false,
+          selectedTextStyle: { color: PixState.currentThemeColor, font: { size: '20fp', weight: FontWeight.Medium } },
+          acceptButtonStyle: { fontColor: PixState.currentThemeColor },
+          cancelButtonStyle: { fontColor: PixState.currentThemeColor },
           onDateAccept: (value: Date) => {
             this.selectedDate = new Date(value);
             rankVM.changeDate(this.selectedDate)

@@ -2,14 +2,35 @@ import { FunctionConstants } from "../../common/constants/FunctionConstants"
 import { CustomItemInfo, ItemActionType,
   ItemGroupData,
   makeItemGroups,
-  MenuOption, DialogConfig } from "../../common/entity/CusItemInfo"
+  MenuOption } from "../../common/entity/CusItemInfo"
 import { appSettings, UISettings } from "../../common/entity/SettingsModel"
+import { ColorUtils } from "../../common/utils/ColorUtils"
 import { SettingsUtils } from "../../common/utils/SettingsUtils"
 import { toastUtil } from "../../common/utils/ToastUtils"
 import { CustomListItem } from "../../components/CusItemBuilder"
 import { NaviContainer } from "../../components/NaviContainer"
 import { PixState } from "../../entryability/AppState"
-import { HSBColorPicker, HSBColorPickerLayout } from '@keke/color-picker'
+import { HSBColorPicker, HSBColorPickerLayout, formatHex } from '@keke/color-picker'
+import { ConfigurationConstant } from '@kit.AbilityKit'
+
+/** 主题色预设色板（半模态页展示，点按即选并实时应用，#AARRGGBB 大写格式；首位为系统默认强调色） */
+const PRESET_THEME_COLORS: string[] = [
+  '#FF3E68F4', '#FF0096FA', '#FF007DFF', '#FF7C4DFF', '#FFE93BF4',
+  '#FFFF4D8F', '#FFEB4827', '#FFFA7105', '#FF34C759', '#FF00B8D9'
+]
+
+/**
+ * 归一化颜色值为取色器原生的大写 #AARRGGBB（兼容 3/6/8 位与旧存量格式）
+ */
+function toPickerHex(value: string): string {
+  try {
+    const formatted = formatHex(value)
+    const alphaHex = Math.round(formatted[1] * 255).toString(16).padStart(2, '0')
+    return `#${alphaHex}${formatted[0].substring(1)}`.toUpperCase()
+  } catch {
+    return ''
+  }
+}
 
 
 @Builder
@@ -20,17 +41,25 @@ export function UserSettingsBuilder() {
 @ComponentV2
 struct UserSettings {
   private pageStack: NavPathStack = new NavPathStack()
-  /** 取色器初始色（弹窗打开时回填，避免拖动过程中回写引发抖动） */
-  @Local themePickerInitial: string = '#007DFF'
-  /** 取色器当前选中的颜色（确认时写入设置） */
-  private pickedThemeColor: string = '#007DFF'
+  /** 主题色半模态页开关 */
+  @Local showThemeSheet: boolean = false
+  /** 取色器初始色（半模态打开时回填，避免拖动过程中回写引发抖动） */
+  @Local themePickerInitial: string = '#FF3E68F4'
+  /** 当前选中的主题色（空串表示跟随系统默认，展示用 #AARRGGBB 大写） */
+  @Local pickedThemeColor: string = '#FF3E68F4'
+  /** 拖动取色时待持久化的颜色 */
+  private pendingThemeColor: string = ''
+  /** 拖动取色的防抖持久化定时器 id（-1 表示无待落盘变更） */
+  private persistTimer: number = -1
 
   private get itemList(): CustomItemInfo[] {
     return [
       // 通用设置
       new CustomItemInfo({ id: 'general', title: $r('app.string.general_settings'), type: ItemActionType.GROUP }),
       new CustomItemInfo({
-        symbol: $r('sys.symbol.paintpalette_fill'),
+        symbol: UISettings.color_mode === ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT ? $r('sys.symbol.sun_circle')
+          : UISettings.color_mode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ? $r('sys.symbol.sleep')
+          : $r('sys.symbol.character_arrow_clockwise'),
         title: $r('app.string.color_mode'),
         type: ItemActionType.MENU,
         id: 'color_mode',
@@ -65,29 +94,13 @@ struct UserSettings {
         symbol: $r('sys.symbol.paintpalette_fill'),
         title: $r('app.string.theme_color'),
         subtitle: $r('app.string.theme_color_sub'),
-        type: ItemActionType.DIALOG,
+        type: ItemActionType.ROUTER,
         id: 'theme_color',
         value: UISettings.theme_color,
         iconColor: UISettings.theme_color.length > 0 ? UISettings.theme_color : $r('sys.color.icon_emphasize'),
-        dialogConfig: new DialogConfig({
-          width: '92%',
-          buttons: [$r('app.string.theme_color_reset'), $r('app.string.cancel'), $r('app.string.confirm')],
-          onWillAppear: () => {
-            const current = UISettings.theme_color.length > 0 ? UISettings.theme_color : '#007DFF'
-            this.themePickerInitial = current
-            this.pickedThemeColor = current
-          },
-          onClick: (btn, index, dialog) => {
-            if (index === 0) {
-              UISettings.theme_color = ''
-              SettingsUtils.setThemeColor()
-            } else if (index === 2) {
-              UISettings.theme_color = this.pickedThemeColor
-              SettingsUtils.setThemeColor()
-            }
-            dialog?.close()
-          }
-        })
+        onChange: () => {
+          this.openThemeSheet()
+        }
       }),
       // 网络
       new CustomItemInfo({
@@ -363,8 +376,7 @@ struct UserSettings {
           }) {
             ForEach(group.items, (item: CustomItemInfo) => {
               ListItem() {
-                CustomListItem({ item: item, itemPadding: { left: 16, right: 16, top: 12, bottom: 12 },
-                  dialogContent: (data: CustomItemInfo): void => { this.ItemDialogContent(data) } })
+                CustomListItem({ item: item, itemPadding: { left: 16, right: 16, top: 12, bottom: 12 } })
               }
             })
           }
@@ -378,25 +390,181 @@ struct UserSettings {
     .width('100%')
     .height('100%')
     .padding({ left: PixState.PageMarginValue, right: PixState.PageMarginValue})
+    .bindSheet(this.showThemeSheet!!, this.ThemeSheetBuilder(), {
+      height: 610,
+      dragBar: true,
+      showClose: true,
+      preferType: SheetType.CENTER,
+      title: { title: $r('app.string.theme_color') },
+      onDisappear: () => {
+        this.showThemeSheet = false
+        this.flushPendingThemeColor()
+      }
+    })
   }
 
   /**
-   * 主题色取色弹窗内容（仅 theme_color 项使用）
+   * 主题色半模态页内容：取色器 + 预设色板 + 十六进制输入 + 恢复默认
    */
   @Builder
-  ItemDialogContent(data: CustomItemInfo) {
-    if (data.id === 'theme_color') {
+  ThemeSheetBuilder() {
+    Column({ space: 12 }) {
       HSBColorPicker({
         color: this.themePickerInitial,
         layout: HSBColorPickerLayout.COLUMN,
         radius: 8,
-        showAlpha: false,
+        showAlpha: true,
         onChange: (value: string): void => {
-          this.pickedThemeColor = value
+          const normalized = toPickerHex(value)
+          if (normalized.length > 0) {
+            this.previewThemeColor(normalized)
+          }
         }
       })
       .width('100%')
-      .height(300)
+      .height(290)
+
+      // 预设色板（选中项带光晕，样式对齐取色器内置预设）
+      Flex({ wrap: FlexWrap.Wrap }) {
+        ForEach(PRESET_THEME_COLORS, (color: string) => {
+          Stack() {
+            Row()
+              .width('100%')
+              .height('100%')
+              .backgroundColor(color)
+          }
+          .width(30)
+          .height(30)
+          .clip(true)
+          .borderRadius(4)
+          .margin({ top: 10, right: 10 })
+          .shadow({ radius: this.pickedThemeColor === color ? 25 : 0, color: '#900f' })
+          .onClick(() => {
+            this.themePickerInitial = color
+            this.applyThemeColorNow(color)
+          })
+        }, (color: string) => color)
+      }
+      .width('100%')
+
+      TextInput({ text: this.pickedThemeColor, placeholder: '#AARRGGBB' })
+        .width('100%')
+        .height(40)
+        .maxLength(9)
+        .fontColor($r('sys.color.font_primary'))
+        .backgroundColor($r('sys.color.comp_background_tertiary'))
+        .borderRadius(8)
+        .padding({ left: 12, right: 12 })
+        .onChange((value: string) => {
+          if (/^#[0-9a-fA-F]{8}$/.test(value)) {
+            const normalized = value.toUpperCase()
+            this.themePickerInitial = normalized
+            this.applyThemeColorNow(normalized)
+          }
+        })
+
+      Button($r('app.string.theme_color_reset'))
+        .width('100%')
+        .buttonStyle(ButtonStyleMode.NORMAL)
+        .onClick(() => {
+          this.resetThemeColor()
+        })
+    }
+    .width('100%')
+    .padding({ left: 20, right: 20, top: 8, bottom: 24 })
+  }
+
+  aboutToDisappear(): void {
+    this.flushPendingThemeColor()
+  }
+
+  /**
+   * 打开主题色半模态页，回填当前颜色（默认色时高亮默认蓝色预设）
+   */
+  private openThemeSheet(): void {
+    let current = ''
+    if (UISettings.theme_color.length > 0) {
+      current = toPickerHex(UISettings.theme_color)
+      // 存量格式迁移：旧值可能是 #RRGGBB / 小写等，统一为大写 #AARRGGBB 持久化
+      if (current.length > 0 && current !== UISettings.theme_color) {
+        UISettings.theme_color = current
+        SettingsUtils.setThemeColor()
+      }
+    }
+    const display = current.length > 0 ? current : this.getSystemEmphasizeHex()
+    this.pickedThemeColor = display
+    this.themePickerInitial = display
+    this.showThemeSheet = true
+  }
+
+  /**
+   * 读取系统当前强调色 sys.color.icon_emphasize（跟随深浅色模式），转大写 #AARRGGBB
+   */
+  private getSystemEmphasizeHex(): string {
+    try {
+      return toPickerHex(ColorUtils.getColorWithAlphaString($r('sys.color.icon_emphasize'), 100))
+    } catch {
+      return '#FF3E68F4'
+    }
+  }
+
+  /**
+   * 拖动取色实时预览（主题色立即生效，持久化防抖 400ms，避免拖动中频繁写偏好）
+   */
+  private previewThemeColor(color: string): void {
+    this.pickedThemeColor = color
+    PixState.currentThemeColor = color
+    this.pendingThemeColor = color
+    if (this.persistTimer >= 0) {
+      clearTimeout(this.persistTimer)
+    }
+    this.persistTimer = setTimeout((): void => {
+      this.persistTimer = -1
+      UISettings.theme_color = this.pendingThemeColor
+      SettingsUtils.setThemeColor()
+    }, 400)
+  }
+
+  /**
+   * 立即应用主题色（预设点按 / 十六进制输入）
+   */
+  private applyThemeColorNow(color: string): void {
+    this.cancelPendingPersist()
+    this.pickedThemeColor = color
+    UISettings.theme_color = color
+    SettingsUtils.setThemeColor()
+  }
+
+  /**
+   * 恢复系统默认主题色（色板与取色器回填默认蓝）
+   */
+  private resetThemeColor(): void {
+    this.cancelPendingPersist()
+    const defaultColor = this.getSystemEmphasizeHex()
+    this.pickedThemeColor = defaultColor
+    this.themePickerInitial = defaultColor
+    UISettings.theme_color = ''
+    SettingsUtils.setThemeColor()
+  }
+
+  /**
+   * 取消未落盘的防抖持久化
+   */
+  private cancelPendingPersist(): void {
+    if (this.persistTimer >= 0) {
+      clearTimeout(this.persistTimer)
+      this.persistTimer = -1
+    }
+  }
+
+  /**
+   * 把防抖中的颜色立即写入设置持久化（半模态关闭 / 页面销毁时兜底）
+   */
+  private flushPendingThemeColor(): void {
+    if (this.persistTimer >= 0) {
+      this.cancelPendingPersist()
+      UISettings.theme_color = this.pendingThemeColor
+      SettingsUtils.setThemeColor()
     }
   }
 

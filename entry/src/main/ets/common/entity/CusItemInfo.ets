@@ -37,6 +37,8 @@ export class CustomItemInfo {
   @Trace icon: ResourceStr | undefined = undefined; // 图标
   @Trace symbol: Resource | undefined = undefined;
   @Trace iconColor: ResourceColor = $r('sys.color.icon_emphasize'); // 图标颜色
+  /** iconColor 是否被显式指定（未指定时通用行渲染跟随全局主题色） */
+  @Trace iconColorCustomized: boolean = false;
   @Trace title: ResourceStr = ''; // 主标题
   @Trace subtitle: ResourceStr = ''; // 副标题/描述内容
 
@@ -67,7 +69,10 @@ export class CustomItemInfo {
       if (init.id !== undefined) this.id = init.id;
       if (init.icon !== undefined) this.icon = init.icon;
       if (init.symbol !== undefined) this.symbol = init.symbol;
-      if (init.iconColor !== undefined) this.iconColor = init.iconColor;
+      if (init.iconColor !== undefined) {
+        this.iconColor = init.iconColor;
+        this.iconColorCustomized = true;
+      }
       if (init.title !== undefined) this.title = init.title;
       if (init.subtitle !== undefined) this.subtitle = init.subtitle;
 

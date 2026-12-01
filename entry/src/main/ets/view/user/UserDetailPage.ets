@@ -310,7 +310,7 @@ struct UserDetail {
       Column({ space: 12 }) {
         // 关注按钮
         Button(this.uDV.isFollow ? $r('app.string.unfollow') : $r('app.string.follow'))
-          .backgroundColor(this.uDV.isFollow ? $r('sys.color.comp_background_list_card') : '#0096fa')
+          .backgroundColor(this.uDV.isFollow ? $r('sys.color.comp_background_list_card') : PixState.currentThemeColor)
           .fontColor(this.uDV.isFollow ? $r('sys.color.font_primary') : Color.White)
           .padding({ left: 20, right: 20 })
           .type(ButtonType.Normal)

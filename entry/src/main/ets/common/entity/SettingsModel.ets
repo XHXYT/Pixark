@@ -111,9 +111,9 @@ export class AppSettings {
   @Trace novel_rank_modes: string[] = []
   @Trace file_name: string = FunctionConstants.DEFAULT_SAVE_FORMAT
   @Trace share_text: string = FunctionConstants.DEFAULT_SHARE_FORMAT
- @Trace show_ai_sign: boolean = true
- @Trace show_illust_title: boolean = true
- @Trace show_tag_translation: boolean = true
+  @Trace show_ai_sign: boolean = true
+  @Trace show_illust_title: boolean = true
+  @Trace show_tag_translation: boolean = true
   @Trace show_H: boolean = false
   @Trace private_collecting: boolean = false
   @Trace follow_after_collecting: boolean = false

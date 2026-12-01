@@ -46,10 +46,10 @@ export struct Favorite {
   @Builder
   FavoriteContent() {
     Tabs({ index: favVM.mainTabIndex, controller: this.tabsController, }) {
-      ForEach(this.getTabList(), (item: TabBuild) => {
+      ForEach(this.getTabList(), (item: TabBuild, index: number) => {
         TabContent() {
           this.tabContentBuilder(item.name)
-        }.tabBar(item.title)
+        }.tabBar(this.MainTabBar(item.title, index))
       })
     }
     .width('100%')
@@ -58,6 +58,19 @@ export struct Favorite {
     .onChange((index: number) => {
       favVM.handleMainTabChange(index);
     })
+  }
+
+  // 顶部主 Tab：选中态跟随全局主题色
+  @Builder
+  MainTabBar(title: ResourceStr, index: number) {
+    Column() {
+      Text(title)
+        .fontSize(16)
+        .fontColor(favVM.mainTabIndex === index ? PixState.currentThemeColor : $r('sys.color.font_secondary'))
+        .fontWeight(favVM.mainTabIndex === index ? FontWeight.Bold : FontWeight.Normal)
+    }
+    .justifyContent(FlexAlign.Center)
+    .height('100%')
   }
 
   // 骨架屏

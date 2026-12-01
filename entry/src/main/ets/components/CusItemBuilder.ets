@@ -9,6 +9,13 @@ import { ResourceUtils } from "../common/utils/ResourceUtil";
 import { PixState } from "../entryability/AppState";
 import { appSettings, UISettings } from "../common/entity/SettingsModel";
 
+/**
+ * 通用行的有效强调色：未显式指定 iconColor 时跟随全局主题色
+ */
+function effectiveIconColor(item: CustomItemInfo): ResourceColor {
+  return item.iconColorCustomized ? item.iconColor : PixState.currentThemeColor
+}
+
 
 @ComponentV2
 export struct CustomListItem {
@@ -133,7 +140,7 @@ export struct CustomListItem {
           this.icon()
         } else if (this.item.symbol) {
           SymbolGlyph(this.item.symbol)
-            .fontColor([this.item.enabled ? this.item.isDanger ? Color.Red : this.item.iconColor : ColorUtils.getUnableColor(this.item.iconColor)])
+            .fontColor([this.item.enabled ? this.item.isDanger ? Color.Red : effectiveIconColor(this.item) : ColorUtils.getUnableColor(effectiveIconColor(this.item))])
             .fontSize(24)
         } else if (this.item.icon) {
           Image(this.item.icon)
@@ -258,7 +265,7 @@ export struct ListItemRightAction {
         }
       } else if (this.item.type == ItemActionType.TOGGLE) {
         Toggle({ type: ToggleType.Switch, isOn: this.item.value as boolean })
-          .selectedColor(this.item.iconColor)
+          .selectedColor(effectiveIconColor(this.item))
           .enabled(this.item.enabled)
           .hitTestBehavior(HitTestMode.None)
       } else if (this.item.type == ItemActionType.ROUTER) {
@@ -276,12 +283,12 @@ export struct ListItemRightAction {
         if (this.item.value) {
           Text(this.item.value as ResourceStr)
             .fontSize(14)
-            .fontColor(this.item.iconColor)
+            .fontColor(effectiveIconColor(this.item))
         }
       } else if (this.item.type == ItemActionType.RADIO) {
         Radio({ value: this.item.radioConfig?.value || '', group: this.item.radioConfig?.group || '' })
           .size({ width: 24, height: 24 })
-          .radioStyle({ checkedBackgroundColor: this.item.iconColor })
+          .radioStyle({ checkedBackgroundColor: effectiveIconColor(this.item) })
           .hitTestBehavior(HitTestMode.None)
           .checked(this.item.value == this.item.radioConfig?.value)
       } else if (this.item.type == ItemActionType.CHECK) {

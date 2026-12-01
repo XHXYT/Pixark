@@ -254,7 +254,7 @@ export struct More {
               .opacity(0.8)
             Text(!moreVM.emailPrivacy ? $r('app.string.hide') : $r('app.string.show'))
               .fontSize(14)
-              .fontColor($r('sys.color.icon_emphasize'))
+              .fontColor(PixState.currentThemeColor)
               .onClick(() => {
                 moreVM.emailPrivacy = !moreVM.emailPrivacy
               })

@@ -187,7 +187,7 @@ struct WebLoginPageComponent {
       LoadingProgress()
         .width(48)
         .height(48)
-        .color('#0096FA')
+        .color(PixState.currentThemeColor)
 
       // 提示文字
       Text(this.loadMessage)
@@ -201,7 +201,7 @@ struct WebLoginPageComponent {
           Progress({ value: this.loadProgress, total: 100, type: ProgressType.Linear })
             .width(200)
             .height(4)
-            .color('#0096FA')
+            .color(PixState.currentThemeColor)
             .backgroundColor('#E5E5E5')
 
           Text(`${this.loadProgress}%`)

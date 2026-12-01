@@ -52,6 +52,7 @@ export struct UserItem {
         .height(28)
         .padding({ left: 12, right: 12 })
         .borderRadius(14)
+        .backgroundColor(PixState.currentThemeColor)
         .fontColor(Color.White)
         .onClick(async () => {
           if (this.followState) {

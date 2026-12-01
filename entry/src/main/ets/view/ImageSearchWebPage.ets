@@ -481,6 +481,7 @@ struct ImageSearchWebPage {
             })
           }
           Button($r('app.string.pick_image'))
+            .backgroundColor(PixState.currentThemeColor)
             .onClick(() => {
               this.pickAndSearch()
             })
