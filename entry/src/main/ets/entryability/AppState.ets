@@ -74,8 +74,8 @@ export class _PixState {
   @Trace fullScreenStack: NavPathStack = new NavPathStack()
   @Trace tabsController: TabsController = new TabsController()
   @Trace transitionEffect: TransitionEffect = TransitionEffect.IDENTITY;
-  /** @description 当前主题色(Resource) */
-  @Trace currentThemeColor: Resource = $r('sys.color.icon_emphasize')
+  /** @description 当前主题色（默认系统强调色，可在设置中自定义） */
+  @Trace currentThemeColor: ResourceColor = $r('sys.color.icon_emphasize')
 
   @Computed
   get TabBarVertical() {

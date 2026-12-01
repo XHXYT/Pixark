@@ -6,7 +6,9 @@
   "author": "",
   "license": "",
   "dependencies": {
-    "libpixech.so": "file:./libs/libpixech.so"
-  }
+    "libpixech.so": "file:./libs/libpixech.so",
+    "@keke/color-picker": "1.0.4"
+  },
+  "devDependencies": {},
+  "dynamicDependencies": {}
 }
-

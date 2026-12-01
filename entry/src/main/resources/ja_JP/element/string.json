@@ -436,6 +436,9 @@
     { "name": "ai_only", "value": "AI のみ" },
     { "name": "reset_filter", "value": "リセット" },
     { "name": "apply_filter", "value": "適用" },
-    { "name": "popular_fallback", "value": "このアカウントでは人気順を利用できないため、ブックマーク数で絞り込んで表示しています" }
+    { "name": "popular_fallback", "value": "このアカウントでは人気順を利用できないため、ブックマーク数で絞り込んで表示しています" },
+    { "name": "theme_color", "value": "テーマカラー" },
+    { "name": "theme_color_sub", "value": "アクセントカラーをカスタマイズ" },
+    { "name": "theme_color_reset", "value": "デフォルトに戻す" }
   ]
 }

@@ -1748,6 +1748,18 @@
     {
       "name": "popular_fallback",
       "value": "当前账号不支持热门排序，已按收藏数过滤展示"
+    },
+    {
+      "name": "theme_color",
+      "value": "主题色"
+    },
+    {
+      "name": "theme_color_sub",
+      "value": "自定义应用强调色"
+    },
+    {
+      "name": "theme_color_reset",
+      "value": "恢复默认"
     }
   ]
 }

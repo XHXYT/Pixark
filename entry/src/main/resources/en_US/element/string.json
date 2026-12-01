@@ -436,6 +436,9 @@
     { "name": "ai_only", "value": "AI Only" },
     { "name": "reset_filter", "value": "Reset" },
     { "name": "apply_filter", "value": "Apply" },
-    { "name": "popular_fallback", "value": "Popular sort is unavailable for this account, filtered by bookmarks instead" }
+    { "name": "popular_fallback", "value": "Popular sort is unavailable for this account, filtered by bookmarks instead" },
+    { "name": "theme_color", "value": "Theme Color" },
+    { "name": "theme_color_sub", "value": "Customize the accent color" },
+    { "name": "theme_color_reset", "value": "Reset to Default" }
   ]
 }

@@ -2,13 +2,14 @@ import { FunctionConstants } from "../../common/constants/FunctionConstants"
 import { CustomItemInfo, ItemActionType,
   ItemGroupData,
   makeItemGroups,
-  MenuOption } from "../../common/entity/CusItemInfo"
+  MenuOption, DialogConfig } from "../../common/entity/CusItemInfo"
 import { appSettings, UISettings } from "../../common/entity/SettingsModel"
 import { SettingsUtils } from "../../common/utils/SettingsUtils"
 import { toastUtil } from "../../common/utils/ToastUtils"
 import { CustomListItem } from "../../components/CusItemBuilder"
 import { NaviContainer } from "../../components/NaviContainer"
 import { PixState } from "../../entryability/AppState"
+import { HSBColorPicker, HSBColorPickerLayout } from '@keke/color-picker'
 
 
 @Builder
@@ -19,6 +20,10 @@ export function UserSettingsBuilder() {
 @ComponentV2
 struct UserSettings {
   private pageStack: NavPathStack = new NavPathStack()
+  /** 取色器初始色（弹窗打开时回填，避免拖动过程中回写引发抖动） */
+  @Local themePickerInitial: string = '#007DFF'
+  /** 取色器当前选中的颜色（确认时写入设置） */
+  private pickedThemeColor: string = '#007DFF'
 
   private get itemList(): CustomItemInfo[] {
     return [
@@ -55,6 +60,34 @@ struct UserSettings {
           UISettings.language = value as string
           SettingsUtils.setLanguage()
         }
+      }),
+      new CustomItemInfo({
+        symbol: $r('sys.symbol.paintpalette_fill'),
+        title: $r('app.string.theme_color'),
+        subtitle: $r('app.string.theme_color_sub'),
+        type: ItemActionType.DIALOG,
+        id: 'theme_color',
+        value: UISettings.theme_color,
+        iconColor: UISettings.theme_color.length > 0 ? UISettings.theme_color : $r('sys.color.icon_emphasize'),
+        dialogConfig: new DialogConfig({
+          width: '92%',
+          buttons: [$r('app.string.theme_color_reset'), $r('app.string.cancel'), $r('app.string.confirm')],
+          onWillAppear: () => {
+            const current = UISettings.theme_color.length > 0 ? UISettings.theme_color : '#007DFF'
+            this.themePickerInitial = current
+            this.pickedThemeColor = current
+          },
+          onClick: (btn, index, dialog) => {
+            if (index === 0) {
+              UISettings.theme_color = ''
+              SettingsUtils.setThemeColor()
+            } else if (index === 2) {
+              UISettings.theme_color = this.pickedThemeColor
+              SettingsUtils.setThemeColor()
+            }
+            dialog?.close()
+          }
+        })
       }),
       // 网络
       new CustomItemInfo({
@@ -330,7 +363,8 @@ struct UserSettings {
           }) {
             ForEach(group.items, (item: CustomItemInfo) => {
               ListItem() {
-                CustomListItem({ item: item, itemPadding: { left: 16, right: 16, top: 12, bottom: 12 } })
+                CustomListItem({ item: item, itemPadding: { left: 16, right: 16, top: 12, bottom: 12 },
+                  dialogContent: (data: CustomItemInfo): void => { this.ItemDialogContent(data) } })
               }
             })
           }
@@ -344,6 +378,26 @@ struct UserSettings {
     .width('100%')
     .height('100%')
     .padding({ left: PixState.PageMarginValue, right: PixState.PageMarginValue})
+  }
+
+  /**
+   * 主题色取色弹窗内容（仅 theme_color 项使用）
+   */
+  @Builder
+  ItemDialogContent(data: CustomItemInfo) {
+    if (data.id === 'theme_color') {
+      HSBColorPicker({
+        color: this.themePickerInitial,
+        layout: HSBColorPickerLayout.COLUMN,
+        radius: 8,
+        showAlpha: false,
+        onChange: (value: string): void => {
+          this.pickedThemeColor = value
+        }
+      })
+      .width('100%')
+      .height(300)
+    }
   }
 
   /**

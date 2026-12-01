@@ -16,6 +16,8 @@ export class _UISettings {
   @Trace main_show: string = '0'
   @Trace reading_color_mode: ReadingTheme = 'sepia'
   @Trace color_mode: ConfigurationConstant.ColorMode = ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET
+  /** 自定义主题色（'#RRGGBB'，空串表示跟随系统默认强调色） */
+  @Trace theme_color: string = ''
   /** 阅读器字号（px） */
   @Trace reading_font_size: number = 18
   /** 阅读器行高倍数 */
@@ -38,6 +40,7 @@ export class _UISettings {
       this.language = (json["language"] as string) ?? this.language;
       this.main_show = (json["main_show"] as string) ?? this.main_show;
       this.color_mode = (json["color_mode"] as number) ?? this.color_mode;
+      this.theme_color = (json["theme_color"] as string) ?? this.theme_color;
       this.reading_color_mode = (json["reading_color_mode"] as ReadingTheme) ?? this.reading_color_mode;
       this.reading_font_size = (json["reading_font_size"] as number) ?? this.reading_font_size;
       this.reading_line_height = (json["reading_line_height"] as number) ?? this.reading_line_height;
@@ -51,13 +54,14 @@ export class _UISettings {
     }
   }
 
-  @Monitor('language', 'main_show', 'color_mode', 'reading_color_mode', 'reading_font_size', 'reading_line_height', 'reading_mode', 'reading_flip_mode', 'reading_volume_paging')
+  @Monitor('language', 'main_show', 'color_mode', 'reading_color_mode', 'reading_font_size', 'reading_line_height', 'reading_mode', 'reading_flip_mode', 'reading_volume_paging', 'theme_color')
   public async save(): Promise<void> {
     try {
       const data: Record<string, Object> = {
         "language": this.language,
         "main_show": this.main_show,
         "color_mode": this.color_mode,
+        "theme_color": this.theme_color,
         "reading_color_mode": this.reading_color_mode,
         "reading_font_size": this.reading_font_size,
         "reading_line_height": this.reading_line_height,
@@ -77,6 +81,7 @@ export class _UISettings {
       this.language = 'zh-CN';
       this.main_show = '0';
       this.color_mode = ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
+      this.theme_color = '';
       this.reading_color_mode = 'light'
       this.reading_font_size = 18;
       this.reading_line_height = 1.8;

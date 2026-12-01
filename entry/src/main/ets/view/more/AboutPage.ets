@@ -78,6 +78,13 @@ struct AboutPage {
         description: 'napi-rs 的 OpenHarmony 移植（含 napi-derive-ohos / napi-build-ohos），提供 Rust↔ArkTS 的 N-API 绑定，是 libpixech.so 与应用层交互的基础。',
         license: 'MIT',
         url: 'https://crates.io/crates/napi-ohos'
+      },
+      {
+        name: 'color-picker',
+        packageName: '@keke/color-picker',
+        description: 'HSB 颜色选择器组件，用于主题色自定义取色。',
+        license: 'MIT',
+        url: 'https://ohpm.openharmony.cn/#/cn/detail/@keke%2Fcolor-picker'
       }
     ]
   }

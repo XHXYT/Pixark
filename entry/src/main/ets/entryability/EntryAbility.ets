@@ -131,6 +131,8 @@ export default class EntryAbility extends UIAbility {
     JumpUtil.init(this.context)
     // 设置深浅色模式
     SettingsUtils.setColorMode()
+    // 应用自定义主题色
+    SettingsUtils.setThemeColor()
     // 初始化 ImageKnife 文件缓存
     await ImageKnife.getInstance().initFileCache(this.context, 256, 256 * 1024 * 1024);
     // 按图片缓存总上限执行一次 LRU 淘汰（imgcache + ImageKnife）。
