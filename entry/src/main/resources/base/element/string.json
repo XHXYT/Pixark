@@ -1634,12 +1634,28 @@
       "value": "EPUB（含插图）"
     },
     {
+      "name": "novel_export_pdf",
+      "value": "PDF（含插图）"
+    },
+    {
+      "name": "novel_export_md",
+      "value": "Markdown（含插图）"
+    },
+    {
       "name": "export_txt",
       "value": "导出 TXT"
     },
     {
       "name": "export_epub",
       "value": "导出 EPUB"
+    },
+    {
+      "name": "export_pdf",
+      "value": "导出 PDF"
+    },
+    {
+      "name": "export_markdown",
+      "value": "导出 Markdown"
     },
     {
       "name": "save_epub_building",
@@ -1652,6 +1668,30 @@
     {
       "name": "save_epub_failed",
       "value": "EPUB 导出失败，请重试"
+    },
+    {
+      "name": "save_pdf_building",
+      "value": "正在生成 PDF…"
+    },
+    {
+      "name": "save_pdf_success",
+      "value": "PDF 已保存"
+    },
+    {
+      "name": "save_pdf_failed",
+      "value": "PDF 导出失败，请重试"
+    },
+    {
+      "name": "save_md_building",
+      "value": "正在生成 Markdown…"
+    },
+    {
+      "name": "save_md_success",
+      "value": "Markdown 已保存"
+    },
+    {
+      "name": "save_md_failed",
+      "value": "Markdown 导出失败，请重试"
     },
     {
       "name": "search_filter",

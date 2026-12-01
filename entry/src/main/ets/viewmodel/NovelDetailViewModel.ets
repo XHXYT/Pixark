@@ -15,6 +15,35 @@ import { util } from '@kit.ArkTS';
 import { _PixState } from '../entryability/AppState';
 import { toastUtil } from '../common/utils/ToastUtils';
 import { EpubBook, EpubChapter, EpubFragments, EpubImage, buildEpubBytes, escapeXml, guessImageExt, imageMimeOfExt } from '../services/EpubWriter';
+import { PdfBlock, PdfBookData } from '../services/PdfWriter';
+
+/** PDF 插图可嵌入格式（addImageObject 仅支持 JPEG/PNG，gif/webp 上游过滤降级占位） */
+const PDF_IMAGE_EXTS: string[] = ['jpg', 'png'];
+
+/** url 是否为 PDF 可嵌入图片格式 */
+function isPdfSupportedImage(url: string): boolean {
+  return PDF_IMAGE_EXTS.indexOf(guessImageExt(url)) >= 0;
+}
+
+/** 剔除文本内行内表情 PUA 占位符（E000–F8FF，PDF/Markdown 无法内嵌小表情） */
+function stripEmojiPlaceholders(text: string): string {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const code: number = text.charCodeAt(i);
+    if (code >= NOVEL_EMOJI_BASE && code <= 0xF8FF) {
+      continue;
+    }
+    out += text.charAt(i);
+  }
+  return out;
+}
+
+/** 图片字节 → base64 data URI（Markdown 自包含插图；pixiv 图床有防盗链，远程链接不可用） */
+function imageBase64DataUri(bytes: ArrayBuffer, url: string): string {
+  const ext: string = guessImageExt(url);
+  const b64: string = new util.Base64Helper().encodeToStringSync(new Uint8Array(bytes));
+  return `data:${imageMimeOfExt(ext)};base64,${b64}`;
+}
 
 const logger = createLogger('NovelDetailVM');
 
@@ -1190,6 +1219,155 @@ export class NovelDetailViewModel {
     book.chapters = frag.chapters;
     book.images = frag.images;
     return buildEpubBytes(book);
+  }
+
+  /** 拉取段落插图字节（imgcache 磁盘优先，未命中在线拉取并写盘；并发 3）：url → bytes */
+  private async fetchParagraphImageBytes(urls: string[]): Promise<Record<string, ArrayBuffer>> {
+    const result: Record<string, ArrayBuffer> = {};
+    const uniq: string[] = Array.from(new Set(urls));
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      while (next < uniq.length) {
+        const url: string = uniq[next++];
+        const bytes: ArrayBuffer | null = await imageCache.fetchBytesCached(url);
+        if (bytes !== null) {
+          result[url] = bytes;
+        } else {
+          logger.warn(`paragraph image unavailable: ${url}`);
+        }
+      }
+    };
+    const workers: Promise<void>[] = [];
+    const workerCount: number = Math.min(3, uniq.length);
+    for (let w = 0; w < workerCount; w++) {
+      workers.push(worker());
+    }
+    await Promise.all(workers);
+    return result;
+  }
+
+  /**
+   * 组装 PDF 书稿数据（块级：标题/正文/插图/跳转/换页标记 + 封面字节）。
+   * 插图拉取失败或格式不支持降级占位文本；行内表情 PUA 剔除。
+   * 返回 null 表示正文未就绪。
+   */
+  async buildPdfBookData(): Promise<PdfBookData | null> {
+    const info: PixivNovel | null = this.novelInfo;
+    if (info === null || this.paragraphs.length === 0) {
+      return null;
+    }
+    const paras: NovelParagraph[] = this.paragraphs;
+
+    // —— 插图字节预取（磁盘优先，并发 3）——
+    const imgUrls: string[] = [];
+    for (const p of paras) {
+      if (p.kind === 'image' && p.imageUrl !== '' && isPdfSupportedImage(p.imageUrl)) {
+        imgUrls.push(p.imageUrl);
+      }
+    }
+    const imageBytes: Record<string, ArrayBuffer> = await this.fetchParagraphImageBytes(imgUrls);
+
+    const book: PdfBookData = new PdfBookData();
+    book.title = info.title;
+    book.author = info.user?.name ?? '';
+
+    // —— 封面（novel image_urls；磁盘缓存优先）——
+    const coverUrl: string = info.image_urls?.large || info.image_urls?.medium || '';
+    if (coverUrl !== '' && isPdfSupportedImage(coverUrl)) {
+      const coverBytes: ArrayBuffer | null = await imageCache.fetchBytesCached(coverUrl);
+      if (coverBytes !== null) {
+        book.coverBytes = coverBytes;
+        book.coverExt = guessImageExt(coverUrl);
+      } else {
+        logger.warn(`pdf cover unavailable: ${coverUrl}`);
+      }
+    }
+
+    // —— 段落 → 块（插图字节可得才生成 image 块，失败降级占位文本）——
+    for (const p of paras) {
+      if (p.kind === 'image') {
+        const bytes: ArrayBuffer | undefined = p.imageUrl !== '' ? imageBytes[p.imageUrl] : undefined;
+        if (bytes !== undefined) {
+          const img: PdfBlock = new PdfBlock();
+          img.kind = 'image';
+          img.imageBytes = bytes;
+          img.imageExt = guessImageExt(p.imageUrl);
+          book.blocks.push(img);
+        } else {
+          const ph: PdfBlock = new PdfBlock();
+          ph.text = '[image]';
+          ph.isAux = true;
+          book.blocks.push(ph);
+        }
+        continue;
+      }
+      const block: PdfBlock = new PdfBlock();
+      block.text = stripEmojiPlaceholders(p.text);
+      block.isTitle = p.isTitle;
+      block.pageBreakBefore = p.pageBreakBefore;
+      block.isAux = p.kind === 'jump';
+      if (block.text === '' && !block.isTitle) {
+        continue;
+      }
+      book.blocks.push(block);
+    }
+    return book.blocks.length > 0 ? book : null;
+  }
+
+  /**
+   * 组装 Markdown 文本（标题/正文/插图 base64 data URI 自包含；行内表情 PUA 剔除）。
+   * 返回 null 表示正文未就绪。
+   */
+  async buildNovelMarkdown(): Promise<string | null> {
+    const info: PixivNovel | null = this.novelInfo;
+    if (info === null || this.paragraphs.length === 0) {
+      return null;
+    }
+    const paras: NovelParagraph[] = this.paragraphs;
+
+    // —— 插图字节预取（含 gif/webp，data URI 均可承载）——
+    const imgUrls: string[] = [];
+    for (const p of paras) {
+      if (p.kind === 'image' && p.imageUrl !== '') {
+        imgUrls.push(p.imageUrl);
+      }
+    }
+    const imageBytes: Record<string, ArrayBuffer> = await this.fetchParagraphImageBytes(imgUrls);
+
+    const parts: string[] = [];
+    parts.push(`# ${info.title}`);
+    const author: string = info.user?.name ?? '';
+    if (author !== '') {
+      parts.push(author);
+    }
+    const coverUrl: string = info.image_urls?.large || info.image_urls?.medium || '';
+    if (coverUrl !== '') {
+      const coverBytes: ArrayBuffer | null = await imageCache.fetchBytesCached(coverUrl);
+      if (coverBytes !== null) {
+        parts.push(`![cover](${imageBase64DataUri(coverBytes, coverUrl)})`);
+      }
+    }
+    for (const p of paras) {
+      if (p.kind === 'image') {
+        const bytes: ArrayBuffer | undefined = p.imageUrl !== '' ? imageBytes[p.imageUrl] : undefined;
+        if (bytes !== undefined) {
+          parts.push(`![image](${imageBase64DataUri(bytes, p.imageUrl)})`);
+        } else {
+          parts.push('[image]');
+        }
+        continue;
+      }
+      const text: string = stripEmojiPlaceholders(p.text);
+      if (text === '') {
+        continue;
+      }
+      if (p.isTitle) {
+        parts.push(`## ${text}`);
+      } else {
+        parts.push(text);
+      }
+    }
+    return parts.join('\n\n');
   }
 
   /** 下载时预取全书资源字节（插图/表情/封面）到本书资产目录：离线图文阅读与离线 EPUB 导出依赖；磁盘已有自动跳过 */

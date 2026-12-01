@@ -19,6 +19,7 @@ import { _PixState } from "../entryability/AppState";
 import { downloadNotifier } from "../common/utils/DownloadNotifier";
 import { NovelDetailViewModel } from "./NovelDetailViewModel";
 import { EpubBook, EpubFragments, buildEpubBytes } from "../services/EpubWriter";
+import { PdfBlock, PdfBookData, buildNovelPdfBytes } from "../services/PdfWriter";
 
 const logger = createLogger('DownloadsViewModel')
 
@@ -558,10 +559,15 @@ export class DownloadsViewModel {
 
   /** 手动保存到相册 */
   async manualSaveToGallery(record: DownloadRecordInfo) {
-    // 小说记录：按导出格式分流（文档选择器，EPUB/TXT）
+    // 小说记录：按导出格式分流（文档选择器，EPUB/PDF/Markdown/TXT）
     if (this.isNovelRecord(record)) {
-      if (appSettings.novel_export_format === 'epub') {
+      const fmt: string = appSettings.novel_export_format;
+      if (fmt === 'epub') {
         await this.exportNovelEpub(record);
+      } else if (fmt === 'pdf') {
+        await this.exportNovelPdf(record);
+      } else if (fmt === 'md') {
+        await this.exportNovelMarkdown(record);
       } else {
         await this.exportNovelRecord(record);
       }
@@ -1026,6 +1032,85 @@ export class DownloadsViewModel {
     }
   }
 
+  /** 导出字节经文档选择器写出（PDF/Markdown 等新格式公共收尾） */
+  private async saveExportBytes(bytes: Uint8Array, fileName: string,
+    successMsg: Resource, failMsg: Resource): Promise<void> {
+    try {
+      const saveOptions = new picker.DocumentSaveOptions();
+      saveOptions.newFileNames = [fileName];
+      const documentViewPicker = new picker.DocumentViewPicker();
+      const uris: Array<string> = await documentViewPicker.save(saveOptions);
+      if (!uris || uris.length === 0) {
+        return;
+      }
+      const out = fs.openSync(uris[0], fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+      try {
+        fs.writeSync(out.fd, bytes.buffer);
+        fs.fsyncSync(out.fd);
+      } finally {
+        try { fs.closeSync(out); } catch (e) { /* ignore */ }
+      }
+      toastUtil.showToast({ message: successMsg });
+    } catch (e) {
+      logger.error(`export bytes failed: ${JSON.stringify(e)}`);
+      toastUtil.showToast({ message: failMsg });
+    }
+  }
+
+  /** 导出小说 PDF：临时 VM 在线拉详情/插图映射（断网回退缓存正文），PDF Kit A4 排版后经文档选择器写出 */
+  async exportNovelPdf(record: DownloadRecordInfo): Promise<void> {
+    toastUtil.showToast({ message: $r('app.string.save_pdf_building') });
+    const vm = new NovelDetailViewModel(record.illust_id);
+    try {
+      try {
+        await vm.fetchDetail();
+        await vm.fetchNovelContent();
+      } catch (e) {
+        logger.warn(`export novel pdf load failed: ${JSON.stringify(e)}`);
+      }
+      const book: PdfBookData | null = await vm.buildPdfBookData();
+      if (book === null) {
+        toastUtil.showToast({ message: $r('app.string.novel_text_load_failed') });
+        return;
+      }
+      const bytes: Uint8Array | null = await buildNovelPdfBytes(book);
+      if (bytes === null) {
+        toastUtil.showToast({ message: $r('app.string.save_pdf_failed') });
+        return;
+      }
+      const fileName = `${(record.title || 'novel').replace(/[\\/:*?"<>|]/g, '_').trim() || 'novel'}.pdf`;
+      await this.saveExportBytes(bytes, fileName, $r('app.string.save_pdf_success'), $r('app.string.save_pdf_failed'));
+    } finally {
+      // 临时 VM：注销资产目录注册
+      vm.dispose();
+    }
+  }
+
+  /** 导出小说 Markdown：临时 VM 在线拉详情/插图映射（断网回退缓存正文），插图 base64 data URI 自包含 */
+  async exportNovelMarkdown(record: DownloadRecordInfo): Promise<void> {
+    toastUtil.showToast({ message: $r('app.string.save_md_building') });
+    const vm = new NovelDetailViewModel(record.illust_id);
+    try {
+      try {
+        await vm.fetchDetail();
+        await vm.fetchNovelContent();
+      } catch (e) {
+        logger.warn(`export novel markdown load failed: ${JSON.stringify(e)}`);
+      }
+      const md: string | null = await vm.buildNovelMarkdown();
+      if (md === null) {
+        toastUtil.showToast({ message: $r('app.string.novel_text_load_failed') });
+        return;
+      }
+      const bytes = new Uint8Array(util.TextEncoder.create('utf-8').encodeInto(md));
+      const fileName = `${(record.title || 'novel').replace(/[\\/:*?"<>|]/g, '_').trim() || 'novel'}.md`;
+      await this.saveExportBytes(bytes, fileName, $r('app.string.save_md_success'), $r('app.string.save_md_failed'));
+    } finally {
+      // 临时 VM：注销资产目录注册
+      vm.dispose();
+    }
+  }
+
   /** 读取小说详情缓存 create_date（系列章节排序用）；无缓存/解析失败回退 0 */
   private readNovelCreateDateMs(novelId: number): number {
     try {
@@ -1078,8 +1163,13 @@ export class DownloadsViewModel {
       return;
     }
     logger.info(`exportNovelSeries: ${seriesTitle}, ${chapters.length} chapters`);
-    if (appSettings.novel_export_format === 'epub') {
+    const fmt: string = appSettings.novel_export_format;
+    if (fmt === 'epub') {
       await this.exportNovelSeriesEpub(seriesTitle, chapters);
+    } else if (fmt === 'pdf') {
+      await this.exportNovelSeriesPdf(seriesTitle, chapters);
+    } else if (fmt === 'md') {
+      await this.exportNovelSeriesMarkdown(seriesTitle, chapters);
     } else {
       await this.exportNovelSeriesTxt(seriesTitle, chapters);
     }
@@ -1200,6 +1290,109 @@ export class DownloadsViewModel {
       logger.error(`export novel series epub failed: ${JSON.stringify(e)}`);
       toastUtil.showToast({ message: $r('app.string.save_epub_failed') });
     }
+  }
+
+  /** 系列合并导出 PDF：逐章临时 VM 组装 PDF 书稿（缓存优先，缺失回退在线），章题块 + 换页分隔，合并为单本 A4 PDF */
+  private async exportNovelSeriesPdf(seriesTitle: string, records: DownloadRecordInfo[]): Promise<void> {
+    toastUtil.showToast({ message: $r('app.string.save_pdf_building') });
+    const sorted: DownloadRecordInfo[] = this.sortSeriesChapters(records);
+    const book: PdfBookData = new PdfBookData();
+    book.title = seriesTitle;
+    let author: string = '';
+    let okCount: number = 0;
+    for (let i = 0; i < sorted.length; i++) {
+      const record: DownloadRecordInfo = sorted[i];
+      const vm: NovelDetailViewModel = new NovelDetailViewModel(record.illust_id);
+      try {
+        // 已下载章节缓存必齐：纯缓存装载最快；缺失才回退在线刷新（与单本导出一致）
+        const cacheOk: boolean = await vm.loadFromCacheOnly();
+        if (!cacheOk) {
+          try {
+            await vm.fetchDetail();
+            await vm.fetchNovelContent();
+          } catch (e) {
+            logger.warn(`series pdf chapter load failed: ${JSON.stringify(e)}`);
+          }
+        }
+        const data: PdfBookData | null = await vm.buildPdfBookData();
+        if (data === null) {
+          logger.warn(`series pdf chapter skip: ${record.illust_id}`);
+          continue;
+        }
+        if (okCount === 0) {
+          author = data.author;
+          book.coverBytes = data.coverBytes;
+          book.coverExt = data.coverExt;
+        }
+        const chapterTitle: string = (record.title || '').trim();
+        if (chapterTitle !== '') {
+          const header: PdfBlock = new PdfBlock();
+          header.text = chapterTitle;
+          header.isTitle = true;
+          header.pageBreakBefore = okCount > 0;
+          book.blocks.push(header);
+        }
+        for (const b of data.blocks) {
+          book.blocks.push(b);
+        }
+        okCount++;
+      } finally {
+        // 临时 VM：注销资产目录注册
+        vm.dispose();
+      }
+    }
+    if (okCount === 0) {
+      toastUtil.showToast({ message: $r('app.string.novel_text_load_failed') });
+      return;
+    }
+    book.author = author;
+    const bytes: Uint8Array | null = await buildNovelPdfBytes(book);
+    if (bytes === null) {
+      toastUtil.showToast({ message: $r('app.string.save_pdf_failed') });
+      return;
+    }
+    const baseName: string = (seriesTitle || 'novel_series').replace(/[\\/:*?"<>|]/g, '_').trim() || 'novel_series';
+    await this.saveExportBytes(bytes, `${baseName}.pdf`, $r('app.string.save_pdf_success'), $r('app.string.save_pdf_failed'));
+  }
+
+  /** 系列合并导出 Markdown：逐章临时 VM 组装 Markdown（缓存优先，缺失回退在线），'---' 分隔合并为单本 */
+  private async exportNovelSeriesMarkdown(seriesTitle: string, records: DownloadRecordInfo[]): Promise<void> {
+    toastUtil.showToast({ message: $r('app.string.save_md_building') });
+    const sorted: DownloadRecordInfo[] = this.sortSeriesChapters(records);
+    const parts: string[] = [];
+    let okCount: number = 0;
+    for (const record of sorted) {
+      const vm: NovelDetailViewModel = new NovelDetailViewModel(record.illust_id);
+      try {
+        const cacheOk: boolean = await vm.loadFromCacheOnly();
+        if (!cacheOk) {
+          try {
+            await vm.fetchDetail();
+            await vm.fetchNovelContent();
+          } catch (e) {
+            logger.warn(`series markdown chapter load failed: ${JSON.stringify(e)}`);
+          }
+        }
+        const md: string | null = await vm.buildNovelMarkdown();
+        if (md === null) {
+          logger.warn(`series markdown chapter skip: ${record.illust_id}`);
+          continue;
+        }
+        parts.push(md);
+        okCount++;
+      } finally {
+        // 临时 VM：注销资产目录注册
+        vm.dispose();
+      }
+    }
+    if (okCount === 0) {
+      toastUtil.showToast({ message: $r('app.string.novel_text_load_failed') });
+      return;
+    }
+    const merged: string = parts.join('\n\n---\n\n');
+    const bytes = new Uint8Array(util.TextEncoder.create('utf-8').encodeInto(merged));
+    const baseName: string = (seriesTitle || 'novel_series').replace(/[\\/:*?"<>|]/g, '_').trim() || 'novel_series';
+    await this.saveExportBytes(bytes, `${baseName}.md`, $r('app.string.save_md_success'), $r('app.string.save_md_failed'));
   }
 
   /**

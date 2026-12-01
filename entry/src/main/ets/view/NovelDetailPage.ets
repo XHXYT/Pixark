@@ -28,6 +28,7 @@ import { ReadingFooter } from '../reader/ReadingFooter';
 import { FqVolumeKeyPaging } from '../reader/utils/FqVolumeKeyPaging';
 import { imageCache } from '../services/direct/ImageCache';
 import { downloaderVM } from '../viewmodel/DownloadsViewModel';
+import { buildNovelPdfBytes } from '../services/PdfWriter';
 
 const logger = createLogger('NovelDetailPage');
 
@@ -1124,7 +1125,7 @@ struct NovelDetail {
         .textAlign(TextAlign.Center)
         .padding({ left: 8, right: 8 })
       Blank()
-      // 导出菜单（TXT / EPUB）
+      // 导出菜单（TXT / EPUB / PDF / Markdown）
       Button({ type: ButtonType.Circle }) {
         SymbolGlyph($r('sys.symbol.circle_and_arrow_down'))
           .fontSize(22)
@@ -1144,6 +1145,18 @@ struct NovelDetail {
           value: $r('app.string.export_epub'),
           action: () => {
             this.saveNovelEpub();
+          }
+        },
+        {
+          value: $r('app.string.export_pdf'),
+          action: () => {
+            this.saveNovelPdf();
+          }
+        },
+        {
+          value: $r('app.string.export_markdown'),
+          action: () => {
+            this.saveNovelMarkdown();
           }
         }
       ])
@@ -2196,8 +2209,13 @@ struct NovelDetail {
         logger.warn(`prefetch novel assets failed: ${e.message}`);
       });
       if (appSettings.novel_auto_export) {
-        if (appSettings.novel_export_format === 'epub') {
+        const fmt: string = appSettings.novel_export_format;
+        if (fmt === 'epub') {
           await this.saveNovelEpub();
+        } else if (fmt === 'pdf') {
+          await this.saveNovelPdf();
+        } else if (fmt === 'md') {
+          await this.saveNovelMarkdown();
         } else {
           await this.saveNovelTxt();
         }
@@ -2280,6 +2298,102 @@ struct NovelDetail {
           fs.closeSync(file);
         } catch (e) {
           logger.warn(`close epub failed: ${e}`);
+        }
+      }
+    }
+  }
+
+  /** 保存 PDF：PDF Kit A4 排版（封面/标题/插图/分页），文档选择器选位置写入 */
+  private async saveNovelPdf(): Promise<void> {
+    const vm = this.vm;
+    if (!vm || !vm.novelInfo || vm.paragraphs.length === 0) {
+      toastUtil.showToast({ message: $r('app.string.novel_text_load_failed') });
+      return;
+    }
+    toastUtil.showToast({ message: $r('app.string.save_pdf_building') });
+    try {
+      const book = await vm.buildPdfBookData();
+      if (book === null) {
+        toastUtil.showToast({ message: $r('app.string.novel_text_load_failed') });
+        return;
+      }
+      const bytes: Uint8Array | null = await buildNovelPdfBytes(book);
+      if (bytes === null) {
+        toastUtil.showToast({ message: $r('app.string.save_pdf_failed') });
+        return;
+      }
+      const rawName = vm.novelInfo.title || 'novel';
+      const fileName = `${rawName.replace(/[\\/:*?"<>|]/g, '_').trim() || 'novel'}.pdf`;
+      let file: fs.File | null = null;
+      try {
+        const documentSaveOptions = new picker.DocumentSaveOptions();
+        documentSaveOptions.newFileNames = [fileName];
+        const documentViewPicker = new picker.DocumentViewPicker();
+        const uris: Array<string> = await documentViewPicker.save(documentSaveOptions);
+        if (!uris || uris.length === 0) {
+          return;
+        }
+        // TRUNC 覆盖写入，防止旧内容尾巴
+        file = fs.openSync(uris[0], fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+        fs.writeSync(file.fd, bytes.buffer);
+        fs.fsyncSync(file.fd);
+        toastUtil.showToast({ message: $r('app.string.save_pdf_success') });
+      } catch (e) {
+        logger.error(`save novel pdf failed: ${e}`);
+        toastUtil.showToast({ message: $r('app.string.save_pdf_failed') });
+      } finally {
+        if (file) {
+          try {
+            fs.closeSync(file);
+          } catch (e) {
+            logger.warn(`close pdf failed: ${e}`);
+          }
+        }
+      }
+    } catch (e) {
+      logger.error(`build novel pdf failed: ${e}`);
+      toastUtil.showToast({ message: $r('app.string.save_pdf_failed') });
+    }
+  }
+
+  /** 保存 Markdown：组装 Markdown 文本（插图 base64 data URI 自包含），文档选择器选位置写入 */
+  private async saveNovelMarkdown(): Promise<void> {
+    const vm = this.vm;
+    if (!vm || !vm.novelInfo || vm.paragraphs.length === 0) {
+      toastUtil.showToast({ message: $r('app.string.novel_text_load_failed') });
+      return;
+    }
+    toastUtil.showToast({ message: $r('app.string.save_md_building') });
+    const md: string | null = await vm.buildNovelMarkdown();
+    if (md === null) {
+      toastUtil.showToast({ message: $r('app.string.novel_text_load_failed') });
+      return;
+    }
+    const rawName = vm.novelInfo.title || 'novel';
+    const fileName = `${rawName.replace(/[\\/:*?"<>|]/g, '_').trim() || 'novel'}.md`;
+    let file: fs.File | null = null;
+    try {
+      const documentSaveOptions = new picker.DocumentSaveOptions();
+      documentSaveOptions.newFileNames = [fileName];
+      const documentViewPicker = new picker.DocumentViewPicker();
+      const uris: Array<string> = await documentViewPicker.save(documentSaveOptions);
+      if (!uris || uris.length === 0) {
+        return;
+      }
+      // TRUNC 覆盖写入，防止旧内容尾巴
+      file = fs.openSync(uris[0], fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+      fs.writeSync(file.fd, md);
+      fs.fsyncSync(file.fd);
+      toastUtil.showToast({ message: $r('app.string.save_md_success') });
+    } catch (e) {
+      logger.error(`save novel markdown failed: ${e}`);
+      toastUtil.showToast({ message: $r('app.string.save_md_failed') });
+    } finally {
+      if (file) {
+        try {
+          fs.closeSync(file);
+        } catch (e) {
+          logger.warn(`close markdown failed: ${e}`);
         }
       }
     }

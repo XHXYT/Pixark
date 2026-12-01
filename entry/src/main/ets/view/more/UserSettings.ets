@@ -328,7 +328,9 @@ struct UserSettings {
         value: appSettings.novel_export_format,
         menuOptions: [
           new MenuOption('txt', $r('app.string.novel_export_txt')),
-          new MenuOption('epub', $r('app.string.novel_export_epub'))
+          new MenuOption('epub', $r('app.string.novel_export_epub')),
+          new MenuOption('pdf', $r('app.string.novel_export_pdf')),
+          new MenuOption('md', $r('app.string.novel_export_md'))
         ],
         onChange: (value) => {
           appSettings.novel_export_format = value as string
