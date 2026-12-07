@@ -9,6 +9,8 @@ import { NaviContainer } from '../components/NaviContainer';
 import { PixivIllust, PixivNovel } from '../services/PixivTypes';
 import { appSettings } from '../common/entity/SettingsModel';
 import { NovelListView } from '../components/NovelListView';
+import { FanboxCreatorCard } from '../components/FanboxCards';
+import { FanboxCreatorItem } from '../services/fanbox/FanboxModels';
 
 /** 过滤胶囊（高级搜索面板用） */
 @ComponentV2
@@ -186,8 +188,8 @@ export default struct SearchingPage {
           .onChange((value) => {
             searchVM.updateSuggestions(value)
           })
-        // 高级过滤入口（仅作品搜索显示）
-        if (searchVM.searchType !== 'user') {
+        // 高级过滤入口（仅作品搜索显示；FANBOX 创作者搜索无过滤）
+        if (!appSettings.fanbox_mode && searchVM.searchType !== 'user') {
           Stack({ alignContent: Alignment.TopEnd }) {
             Button({ type: ButtonType.Circle, stateEffect: false }) {
               SymbolGlyph($r('sys.symbol.funnel'))
@@ -262,6 +264,9 @@ export default struct SearchingPage {
           left: PixState.PageMarginValue,
           right: PixState.PageMarginValue
         }))
+      } else if (appSettings.fanbox_mode) {
+        // FANBOX 模式：创作者搜索结果
+        this.FanboxCreatorResults()
       } else {
         // 结果类型栏
         Row() {
@@ -370,7 +375,7 @@ export default struct SearchingPage {
     .gesture(
       PanGesture(this.panOptionL)
         .onActionStart((event: GestureEvent) => {
-          if (event) {
+          if (event && !appSettings.fanbox_mode) {
             toastUtil.animateTo({
               duration: 300,
               curve: Curve.EaseOut,
@@ -387,7 +392,7 @@ export default struct SearchingPage {
     .gesture(
       PanGesture(this.panOptionR)
         .onActionStart((event: GestureEvent) => {
-          if (event) {
+          if (event && !appSettings.fanbox_mode) {
             toastUtil.animateTo({
               duration: 300,
               curve: Curve.EaseOut,
@@ -400,6 +405,68 @@ export default struct SearchingPage {
           }
         }),
     )
+  }
+
+  /** FANBOX 创作者搜索结果列表（无结果显示输入提示） */
+  @Builder
+  FanboxCreatorResults() {
+    if (searchVM.fanboxCreators.length === 0) {
+      Column({ space: 12 }) {
+        SymbolGlyph($r('sys.symbol.curve_magnifyingglass'))
+          .fontSize(36)
+          .fontColor([$r('sys.color.font_tertiary')])
+        Text($r('app.string.fanbox_search_hint'))
+          .fontSize(14)
+          .fontColor($r('sys.color.font_secondary'))
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .justifyContent(FlexAlign.Center)
+    } else {
+      List({ space: 12 }) {
+        Repeat(searchVM.fanboxCreators)
+          .each((repeatItem: RepeatItem<FanboxCreatorItem>) => {
+            ListItem() {
+              FanboxCreatorCard({
+                creator: repeatItem.item,
+                onCardClick: (c: FanboxCreatorItem) => {
+                  if (c.creatorId.length > 0) {
+                    PixState.pushPage('fanbox_creator', c.creatorId, true);
+                  }
+                }
+              })
+            }
+          })
+          .key((creator: FanboxCreatorItem) => creator.creatorId)
+          // 懒加载必须显式开启；reusable:false——卡片 @Local 关注态防串数据（同 FanboxCreatorsPage）
+          .virtualScroll({ reusable: false })
+
+        if (searchVM.isLoadingMore) {
+          ListItem() {
+            Row() {
+              LoadingProgress()
+                .width(20)
+                .height(20)
+                .color($r('sys.color.font_secondary'))
+            }
+            .width('100%')
+            .justifyContent(FlexAlign.Center)
+            .padding({ top: 4, bottom: 4 })
+          }
+        }
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .cachedCount(2)
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+      .onReachEnd(() => {
+        searchVM.loadMoreSearchResult()
+      })
+      // 底部悬浮 Tab 栏（barOverlap）遮挡补偿
+      .contentEndOffset((PixState.TabBarVertical ? 125 : 160) + PixState.bottomRectHeight)
+      .padding({ left: PixState.PageMarginValue, right: PixState.PageMarginValue, top: 4, bottom: 16 })
+    }
   }
 
   /** 面板小节标题 */

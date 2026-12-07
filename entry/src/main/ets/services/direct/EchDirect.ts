@@ -43,6 +43,10 @@ let configFailEpoch = 0;
 let countedConfigEpoch = -1;
 /** 达阈值后是否已强制刷新过一次配置（是则下次达阈值直接进冷却） */
 let configRefreshForced = false;
+/** 最近一次强制刷新配置的时间戳（ms）：刷新后短窗口内的失败不烧掉宽限、不进冷却 */
+let forcedRefreshAt = 0;
+/** 强制刷新后的宽限窗口（ms）：并发失败簇会瞬间烧掉一次性宽限，给刷新一轮真正生效的机会 */
+const FORCE_REFRESH_GRACE_MS = 5000;
 
 /** 过期配置沿用缓冲窗口（ms）：DoH 单点抖动时先用旧配置顶住，后台静默刷新 */
 const STALE_CONFIG_GRACE_MS = 60 * 1000;
@@ -90,24 +94,30 @@ export function resetEchStatus(): void {
 function reportEchFailure(reason: string): void {
   echStatus.consecutiveFailures++;
   echStatus.lastError = reason;
-  if (echStatus.consecutiveFailures >= ECH_FAILURE_THRESHOLD) {
-    if (!configRefreshForced) {
-      // 冷启动 DoH 抖动多为「配置刚过期 + DoH 单点失败」叠加：
-      // 先作废旧配置强制重查一次，给一轮机会，不直接进 3 分钟冷却
-      configRefreshForced = true;
-      cachedLookup = null;
-      if (!inFlight) {
-        inFlight = doLookup().finally(() => {
-          inFlight = null;
-        });
+    if (echStatus.consecutiveFailures >= ECH_FAILURE_THRESHOLD) {
+      if (!configRefreshForced) {
+        // 冷启动 DoH 抖动多为「配置刚过期 + DoH 单点失败」叠加：
+        // 先作废旧配置强制重查一次，给一轮机会，不直接进 3 分钟冷却
+        configRefreshForced = true;
+        forcedRefreshAt = Date.now();
+        cachedLookup = null;
+        if (!inFlight) {
+          inFlight = doLookup().finally(() => {
+            inFlight = null;
+          });
+        }
+        logger.warn(`ech threshold reached, force config refresh instead of cooldown: ${reason}`);
+        return;
       }
-      logger.warn(`ech threshold reached, force config refresh instead of cooldown: ${reason}`);
-      return;
+      // 并发失败簇会在同一瞬间连续达阈值，第一个烧掉「只刷一次」的宽限后其余立刻进冷却；
+      // 强制刷新后短窗口内的失败不再计入，等刷新真正生效后仍持续失败才进冷却
+      if (Date.now() - forcedRefreshAt < FORCE_REFRESH_GRACE_MS) {
+        return;
+      }
+      configRefreshForced = false;
+      echStatus.cooldownUntil = Date.now() + ECH_COOLDOWN_MS;
+      logger.warn(`ech entered cooldown ${ECH_COOLDOWN_MS / 1000}s after ${echStatus.consecutiveFailures} failures: ${reason}`);
     }
-    configRefreshForced = false;
-    echStatus.cooldownUntil = Date.now() + ECH_COOLDOWN_MS;
-    logger.warn(`ech entered cooldown ${ECH_COOLDOWN_MS / 1000}s after ${echStatus.consecutiveFailures} failures: ${reason}`);
-  }
 }
 
 /**
@@ -206,13 +216,16 @@ function nextEchIp(lookup: EchLookup): string {
 
 /**
  * 发起 ECH 直连请求（GET/POST 等），失败抛出异常由上层回退到 rcp SNI-less 链路
+ * @param nonCritical 非关键请求（图床等有系统栈兜底的大批量下载）：失败不计入冷却统计，
+ *        避免瞬时图片断流把通道打进冷却、殃及无兜底的关键请求（API/CSRF 等）
  */
 export async function echRequest(
   method: string,
   url: string,
   headers: Record<string, string>,
   body?: Uint8Array,
-  timeoutMs?: number
+  timeoutMs?: number,
+  nonCritical?: boolean
 ): Promise<EchResponse> {
   // 冷却期内直接失败，让上层立刻回退兼容模式
   if (Date.now() < echStatus.cooldownUntil) {
@@ -244,6 +257,11 @@ export async function echRequest(
     return res;
   } catch (e) {
     const msg = `${e}`;
+    // 非关键请求（图床等）失败不计入冷却统计：瞬时图片断流不应把通道打进冷却、
+    // 殃及无兜底的关键请求（FANBOX API/CSRF 等）
+    if (nonCritical) {
+      throw e;
+    }
     // 同一轮 DoH 查询失败只计一次失败：冷启动并发请求共享同一次查询结果，
     // 若逐个计数会瞬间打满冷却阈值，把一次 DoH 抖动放大成 3 分钟全量回退
     if (msg.includes('ech config unavailable')) {

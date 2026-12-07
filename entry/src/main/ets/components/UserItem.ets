@@ -22,8 +22,10 @@ export struct UserItem {
     this.followState = this.isFollow
   }
 
-  @Monitor('isFollow')
-  onIsFollowChange(): void {
+  // 同时监听 user：节点复用（Repeat）换绑时 user 引用必变，而 isFollow 值可能相同不触发，
+  // 仅监听 isFollow 会把上一用户的关注态串到新用户
+  @Monitor('user', 'isFollow')
+  onFollowParamChange(): void {
     this.followState = this.isFollow
   }
 
@@ -55,17 +57,21 @@ export struct UserItem {
         .backgroundColor(PixState.currentThemeColor)
         .fontColor(Color.White)
         .onClick(async () => {
+          // 复用换绑守卫：请求期间节点被复用成别的用户时，结果只写请求发起时的对象，不回写新对象/UI
+          const startedUser = this.user
           if (this.followState) {
             // 取消关注
-            if (!this.user.id) {
+            if (!startedUser.id) {
               toastUtil.showToast({ message: "用户ID不存在" })
               return
             }
             try {
-              await pixiv.unfollowUser(this.user.id)
-              this.user.is_followed = false
-              this.followState = false
-              toastUtil.showToast({ message: $r('app.string.unfollow_success', this.user.name) })
+              await pixiv.unfollowUser(startedUser.id)
+              startedUser.is_followed = false
+              if (this.user === startedUser) {
+                this.followState = false
+              }
+              toastUtil.showToast({ message: $r('app.string.unfollow_success', startedUser.name) })
               this.onButtonClick(false)
             } catch (err) {
               toastUtil.showToast({ message: $r('app.string.unfollow_fail') })
@@ -74,15 +80,17 @@ export struct UserItem {
             }
           } else {
             // 关注
-            if (!this.user.id) {
+            if (!startedUser.id) {
               toastUtil.showToast({ message: "用户ID不存在" })
               return
             }
             try {
-              await pixiv.followUser(this.user.id, 'public')
-              this.user.is_followed = true
-              this.followState = true
-              toastUtil.showToast({ message: $r('app.string.follow_success', this.user.name) })
+              await pixiv.followUser(startedUser.id, 'public')
+              startedUser.is_followed = true
+              if (this.user === startedUser) {
+                this.followState = true
+              }
+              toastUtil.showToast({ message: $r('app.string.follow_success', startedUser.name) })
               this.onButtonClick(true)
             } catch (err) {
               toastUtil.showToast({ message: $r('app.string.follow_fail') })

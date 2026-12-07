@@ -6,6 +6,7 @@ import { WaterFlowColumnsTemplate } from "../../common/utils/breakpoint/BreakPoi
 import { PixivImageComponent } from "../../components/PixivImage"
 import IllustHistoryInfo from "../../common/entity/IllustHistoryInfo"
 import NovelHistoryInfo from "../../common/entity/NovelHistoryInfo"
+import FanboxHistoryInfo from "../../common/entity/FanboxHistoryInfo"
 import { DetailPageParams, NovelDetailParams } from "../../common/entity/DetailEntity"
 import { toastUtil } from "../../common/utils/ToastUtils"
 import { appSettings } from "../../common/entity/SettingsModel"
@@ -29,7 +30,8 @@ struct PixHistory {
 
   build() {
     NaviContainer({
-      title: ResourceUtils.getString(appSettings.novel_mode ? $r('app.string.novel') : $r('app.string.illust')) + ResourceUtils.getString($r('app.string.browse_history')),
+      title: ResourceUtils.getString(appSettings.fanbox_mode ? 'FANBOX' :
+        appSettings.novel_mode ? $r('app.string.novel') : $r('app.string.illust')) + ResourceUtils.getString($r('app.string.browse_history')),
       buttons: this.buttons(),
       content: () => { this.Content() },
       onReady: (ctx) => { this.pageStack = ctx.pathStack },
@@ -48,7 +50,8 @@ struct PixHistory {
     Column({ space: 8 }) {
       // 搜索栏
       Row() {
-        Search({ value: this.searchText, placeholder: appSettings.novel_mode ? $r('app.string.search_novel_placeholder') : $r('app.string.search_illust_placeholder') })
+        Search({ value: this.searchText, placeholder: appSettings.fanbox_mode ? $r('app.string.fanbox_history_search_placeholder') :
+          appSettings.novel_mode ? $r('app.string.search_novel_placeholder') : $r('app.string.search_illust_placeholder') })
           .searchButton($r('app.string.search'))
           .textFont({ size: 14 })
           .height(40)
@@ -58,7 +61,9 @@ struct PixHistory {
       .width('100%')
       .padding({ left: PixState.PageMarginValue, right: PixState.PageMarginValue })
 
-      if (appSettings.novel_mode) {
+      if (appSettings.fanbox_mode) {
+        this.FanboxListContent()
+      } else if (appSettings.novel_mode) {
         this.NovelListContent()
       } else {
         this.IllustWaterFlowContent()
@@ -189,6 +194,53 @@ struct PixHistory {
     .margin({ left: PixState.PageMarginValue, right: PixState.PageMarginValue })
   }
 
+  // FANBOX 混合列表布局（投稿 + 创作者，按最后浏览时间倒序）
+  @Builder FanboxListContent() {
+    List({ space: 8 }) {
+      ForEach(this.dVM.displayList, (item: FanboxHistoryInfo) => {
+        ListItem() {
+          Row({ space: 12 }) {
+            // 左侧缩略图：创作者用圆形头像，投稿用圆角封面
+            PixivImageComponent({
+              imageUrl: item.coverUrl,
+              imageObjectFit: ImageFit.Cover,
+              imageBorder: { radius: item.targetType === 'creator' ? 24 : 8 }
+            }).width(48).height(48)
+            // 中部信息
+            Column({ space: 4 }) {
+              Text(item.title.length > 0 ? item.title : item.targetId)
+                .fontSize(15).fontColor($r('sys.color.ohos_id_color_text_primary'))
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(item.targetType === 'creator' ? $r('app.string.fanbox_creator') : `@${item.userName}`)
+                .fontSize(12).fontColor($r('sys.color.ohos_id_color_text_secondary'))
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+
+            // 编辑模式勾选框
+            if (this.dVM.isEditMode) {
+              Checkbox().select(this.dVM.isSelected(item.id!!)).shape(CheckBoxShape.CIRCLE)
+            }
+          }
+          .padding(12)
+          .borderRadius(16)
+          .backgroundColor($r('sys.color.comp_background_list_card'))
+          .foregroundColor(this.dVM.isEditMode ? this.dVM.isSelected(item.id!!) ? '#33007DFF' : '#22000000' : undefined)
+          .onClick(() => {
+            if (this.dVM.isEditMode) { if (item.id !== null) this.dVM.toggleSelect(item.id); }
+            else { this.openFanboxTarget(item); }
+          })
+          .gesture(LongPressGesture().onAction(() => {
+            if (!this.dVM.isEditMode) { this.dVM.toggleEditMode(); if (item.id !== null) this.dVM.toggleSelect(item.id); }
+          }))
+        }
+      }, (item: FanboxHistoryInfo) => `fanbox_${item.id}${item.targetType}${item.targetId}`)
+    }
+    .layoutWeight(1).scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+    .contentEndOffset(PixState.bottomRectHeight + (PixState.widthBp == 2 ? 56 : 0) || 16)
+    .margin({ left: PixState.PageMarginValue, right: PixState.PageMarginValue })
+  }
+
   private buttons(): NavigationMenuItem[] {
     const btns: NavigationMenuItem[] = [
       { value: '', symbolIcon: new SymbolGlyphModifier($r('sys.symbol.square_and_pencil')), action: () => {
@@ -223,6 +275,16 @@ struct PixHistory {
       params.autoEnterReading = true;
     }
     PixState.pushPage('novel_detail', params, true);
+  }
+
+  // 跳转 FANBOX 投稿详情 / 创作者页
+  private openFanboxTarget(item: FanboxHistoryInfo) {
+    if (item.targetId.length === 0) return;
+    if (item.targetType === 'creator') {
+      PixState.pushPage('fanbox_creator', item.targetId, true);
+    } else {
+      PixState.pushPage('fanbox_post_detail', item.targetId, true);
+    }
   }
 
 }

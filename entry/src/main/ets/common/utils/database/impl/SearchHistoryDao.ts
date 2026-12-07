@@ -46,9 +46,9 @@ export class SearchHistoryTable extends AutoTable<SearchHistoryInfo> {
 
   /**
    * 根据模式查询搜索历史
-   * @param mode 当前模式 'illust' 或 'novel'，不传则查全部
+   * @param mode 当前模式 'illust'、'novel' 或 'fanbox'，不传则查全部
    */
-  async queryByMode(mode?: 'illust' | 'novel'): Promise<SearchHistoryInfo[]> {
+  async queryByMode(mode?: 'illust' | 'novel' | 'fanbox'): Promise<SearchHistoryInfo[]> {
     let predicates = this.getPredicates().orderByDesc('accessTime');
     if (mode) {
       predicates = predicates.equalTo('search_type', mode);

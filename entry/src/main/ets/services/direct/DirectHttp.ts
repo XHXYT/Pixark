@@ -443,7 +443,15 @@ export class DirectHttpClient {
     }
 
     const rcRequest = new rcp.Request(requestUrl, 'GET', merged as rcp.RequestHeaders);
-    const session = isDirect ? this.downloadSession : this.pickProxySession(mode, this.systemSession);
+    // FANBOX 图床：系统栈对 pixiv.pximg.net 实测 SSL 握手失败（SNI 阻断），
+    // 与 doFetch 的 fanbox 分支对齐——配置了用户代理时优先走代理 CONNECT 隧道
+    let session = isDirect ? this.downloadSession : this.pickProxySession(mode, this.systemSession);
+    if (!isDirect && mode !== NetworkMode.PROXY && FANBOX_IMAGE_HOSTS.includes(host)) {
+      const fanboxProxy = networkModeState.proxyServer;
+      if (fanboxProxy.length > 0) {
+        session = this.getProxySession(fanboxProxy);
+      }
+    }
 
     // 进度回调路径：用 destination 流式接收（官方语义：注册回调后 response.body 不再携带数据，须自行拼接）；
     // onProgress 上报跨尝试累计字节数（含历史尝试已收部分），供上层做单调进度
@@ -595,10 +603,16 @@ export class DirectHttpClient {
     const isDirect = (mode === NetworkMode.ECH || mode === NetworkMode.COMPAT)
       && PIXIV_DIRECT_DOMAINS.includes(host);
 
-    const headers: Record<string, string> = { ...(this.options.defaultHeaders || {}) };
+    let headers: Record<string, string> = { ...(this.options.defaultHeaders || {}) };
     mergeHeaders(headers, config.headers);
     if (this.options.onRequest) {
       this.options.onRequest(headers);
+    }
+    // FANBOX 文件下载域：后端 Ceph RGW 把 pixiv Authorization 头当 S3 签名解析，
+    // 必报 InvalidArgument 400（downloads.fanbox.cc 的 /files/、/w/ 路径实测必现）；
+    // pixiv 专属头对 FANBOX 域本就无意义，剥掉并换浏览器 UA
+    if (FANBOX_DOWNLOAD_HOSTS.includes(host)) {
+      headers = stripPixivHeaders(headers);
     }
 
     // ECH 模式：ECH 域名优先走 ECH（真实 SNI 加密穿墙）；用户配置了自定义 hosts 时尊重用户选择
@@ -655,7 +669,8 @@ export class DirectHttpClient {
         }
       }
       try {
-        const resp = await this.doEchFetch(method, fullUrl, headers, data, config);
+        // 非关键请求：图床下载瞬时断流不计入 ECH 冷却统计（有系统栈兜底）
+        const resp = await this.doEchFetch(method, fullUrl, headers, data, config, true);
         logger.info(`fanbox ech ${host}: HTTP ${resp.statusCode}, ${resp.body ? resp.body.byteLength : 0}B`);
         return resp;
       } catch (e) {
@@ -711,6 +726,35 @@ export class DirectHttpClient {
   }
 
   /**
+   * 仅走用户配置代理的单次请求（ECH 冷却/故障时的回退专用；
+   * 不进 doFetch 多级回退链，避免再撞一次冷却闸门或等系统栈超时）
+   * @returns 未配置代理或请求失败时返回 null，由上层抛回原始 ECH 错误
+   */
+  async fetchViaUserProxy(method: string, url: string, headers: Record<string, string>,
+    body?: string | ArrayBuffer): Promise<ForwardRawResponse | null> {
+    const proxy = networkModeState.proxyServer;
+    if (proxy.length === 0) {
+      return null;
+    }
+    try {
+      const req = new rcp.Request(url, method as rcp.HttpMethod, headers as rcp.RequestHeaders, body);
+      const resp = await this.getProxySession(proxy).fetch(req);
+      const raw = rcpToRaw(resp);
+      logger.info(`user proxy ${url}: HTTP ${raw.statusCode}, ${raw.body ? raw.body.byteLength : 0}B`);
+      if (raw.body !== undefined) {
+        return { status: raw.statusCode, headers: raw.headers, body: raw.body };
+      }
+      const textBytes = encodeUtf8(raw.text);
+      const textBuffer = new ArrayBuffer(textBytes.length);
+      new Uint8Array(textBuffer).set(textBytes);
+      return { status: raw.statusCode, headers: raw.headers, body: textBuffer };
+    } catch (e) {
+      logger.warn(`user proxy fetch failed on ${url}: ${e}`);
+      return null;
+    }
+  }
+
+  /**
    * ECH 链路请求（libpixech.so：rustls ECH + aws-lc-rs）
    */
   private async doEchFetch(
@@ -718,7 +762,8 @@ export class DirectHttpClient {
     fullUrl: string,
     headers: Record<string, string>,
     data: string | ArrayBuffer | undefined,
-    config: HttpConfig
+    config: HttpConfig,
+    nonCritical?: boolean
   ): Promise<RawResponse> {
     let body: Uint8Array | undefined = undefined;
     if (typeof data === 'string') {
@@ -726,7 +771,7 @@ export class DirectHttpClient {
     } else if (data !== undefined) {
       body = new Uint8Array(data);
     }
-    const res = await echRequest(method, fullUrl, headers, body, config.timeoutMs);
+    const res = await echRequest(method, fullUrl, headers, body, config.timeoutMs, nonCritical);
     const plainHeaders: Record<string, string | string[]> = {};
     for (const h of res.headers) {
       const key = h.name.toLowerCase();
@@ -769,6 +814,27 @@ function buildHeaderSnapshot(config: HttpConfig, options: DirectClientOptions): 
     options.onRequest(headers);
   }
   return headers;
+}
+
+/** FANBOX 文件下载域（Ceph RGW 对象存储后端，pixiv Authorization 头触发 400 InvalidArgument） */
+const FANBOX_DOWNLOAD_HOSTS: string[] = ['downloads.fanbox.cc', 'fanbox.pixiv.net'];
+
+/** FANBOX 下载域请求 UA（模拟浏览器，规避对象存储对非浏览器 UA 的潜在限制） */
+const FANBOX_BROWSER_UA = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+/** 剥掉 pixiv 专属请求头（Authorization / X-Request-UserId / App-*），换浏览器 UA */
+function stripPixivHeaders(headers: Record<string, string>): Record<string, string> {
+  const cleaned: Record<string, string> = {};
+  const keys = Object.keys(headers);
+  for (const key of keys) {
+    if (key === 'Authorization' || key === 'X-Request-UserId' || key === 'App-OS'
+      || key === 'App-OS-Version' || key === 'App-Version') {
+      continue;
+    }
+    cleaned[key] = headers[key];
+  }
+  cleaned['User-Agent'] = FANBOX_BROWSER_UA;
+  return cleaned;
 }
 
 function mergeHeaders(target: Record<string, string>, extra?: Record<string, string>): void {
@@ -872,4 +938,13 @@ function parseContentRangeTotal(contentRange: string | string[] | undefined): nu
 
 function sleep(ms: number): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
+/** 共享 DirectHttpClient 单例：跨服务复用（FANBOX ECH 冷却/故障时的用户代理回退等） */
+let sharedHttpClient: DirectHttpClient | null = null;
+export function getSharedHttpClient(): DirectHttpClient {
+  if (sharedHttpClient === null) {
+    sharedHttpClient = new DirectHttpClient({});
+  }
+  return sharedHttpClient;
 }

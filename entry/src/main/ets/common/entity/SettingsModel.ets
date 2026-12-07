@@ -124,8 +124,14 @@ export class AppSettings {
   /** 小说下载完成后自动导出（格式跟随 novel_export_format） */
   @Trace novel_auto_export: boolean = false
   @Trace swiper_browsing: boolean = true
+  /** FANBOX 主页关注投稿乱序展示（首屏拉两页合并洗牌，每次刷新前屏不同） */
+  @Trace fanbox_home_shuffle: boolean = false
+  /** FANBOX 下载自动导出（下载完成后按类型弹导出：图片/视频入相册，其余走文档选择器） */
+  @Trace fanbox_auto_export: boolean = true
   @Trace show_thumbnail: boolean = false
   @Trace novel_mode: boolean = false
+  /** FANBOX 应用模式（独立于 novel_mode，开启后主界面五个 Tab 换为 FANBOX 内容） */
+  @Trace fanbox_mode: boolean = false
   /** 以图搜图用 WebView 打开 SauceNAO（关闭则用原生结果页） */
   @Trace use_saucenao_webview: boolean = false
   /** 以图搜图默认源（saucenao / iqdb / ascii2d，进入搜图页时恢复） */
@@ -183,8 +189,11 @@ export class AppSettings {
       this.novel_auto_export = true;
     }
     this.swiper_browsing = (json["swiper_browsing"] as boolean) ?? this.swiper_browsing;
+    this.fanbox_home_shuffle = (json["fanbox_home_shuffle"] as boolean) ?? this.fanbox_home_shuffle;
+    this.fanbox_auto_export = (json["fanbox_auto_export"] as boolean) ?? this.fanbox_auto_export;
     this.show_thumbnail = (json["show_thumbnail"] as boolean) ?? this.show_thumbnail;
     this.novel_mode = (json["novel_mode"] as boolean) ?? this.novel_mode;
+    this.fanbox_mode = (json["fanbox_mode"] as boolean) ?? this.fanbox_mode;
     this.use_saucenao_webview = (json["use_saucenao_webview"] as boolean) ?? this.use_saucenao_webview;
     this.image_search_source = (json["image_search_source"] as string) ?? this.image_search_source;
     this.mute_enabled = (json["mute_enabled"] as boolean) ?? this.mute_enabled;
@@ -226,7 +235,7 @@ export class AppSettings {
     this.save();
   }
 
-  @Monitor('swiper_browsing', 'show_thumbnail', 'rank_modes', 'novel_rank_modes', 'novel_mode', 'show_illust_title', 'image_cache_limit_mb', 'use_saucenao_webview', 'image_search_source', 'mute_enabled')
+  @Monitor('swiper_browsing', 'fanbox_home_shuffle', 'fanbox_auto_export', 'show_thumbnail', 'rank_modes', 'novel_rank_modes', 'novel_mode', 'fanbox_mode', 'show_illust_title', 'image_cache_limit_mb', 'use_saucenao_webview', 'image_search_source', 'mute_enabled')
   public async save(): Promise<void> {
     try {
       const data: Record<string, Object> = {
@@ -248,8 +257,11 @@ export class AppSettings {
         "novel_export_format": this.novel_export_format,
         "novel_auto_export": this.novel_auto_export,
         "swiper_browsing": this.swiper_browsing,
+        "fanbox_home_shuffle": this.fanbox_home_shuffle,
+        "fanbox_auto_export": this.fanbox_auto_export,
         "show_thumbnail": this.show_thumbnail,
         "novel_mode": this.novel_mode,
+        "fanbox_mode": this.fanbox_mode,
         "use_saucenao_webview": this.use_saucenao_webview,
         "image_search_source": this.image_search_source,
         "mute_enabled": this.mute_enabled,
@@ -404,9 +416,11 @@ export class AppSettings {
       this.collecting_when_download = false;
       this.novel_export_format = 'txt';
       this.novel_auto_export = false;
+      this.fanbox_auto_export = true;
       this.swiper_browsing = true;
       this.show_thumbnail = false;
       this.novel_mode = false
+      this.fanbox_mode = false
       this.use_saucenao_webview = false
       this.image_search_source = 'saucenao'
       this.mute_enabled = true

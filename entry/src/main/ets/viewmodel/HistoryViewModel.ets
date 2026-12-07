@@ -1,13 +1,16 @@
 import { IIllustSwiperProvider } from '../common/entity/DetailEntity';
 import IllustHistoryInfo from '../common/entity/IllustHistoryInfo';
 import NovelHistoryInfo from '../common/entity/NovelHistoryInfo';
+import FanboxHistoryInfo from '../common/entity/FanboxHistoryInfo';
 import { appSettings } from '../common/entity/SettingsModel';
 import { IllustHistoryTable } from '../common/utils/database/impl/IllustHistoryDao';
 import { NovelHistoryTable } from '../common/utils/database/impl/NovelHistoryDao';
+import { FanboxHistoryTable } from '../common/utils/database/impl/FanboxHistoryDao';
 import { createLogger } from '../common/utils/Logger';
 import { toastUtil } from '../common/utils/ToastUtils';
 import { _PixState } from '../entryability/AppState';
 import { PixivNovel } from '../services/PixivTypes';
+import { FanboxPostItem, FanboxCreatorDetail } from '../services/fanbox/FanboxModels';
 
 
 const logger = createLogger('HistoryVM');
@@ -16,13 +19,14 @@ const logger = createLogger('HistoryVM');
 export class HistoryViewModel implements IIllustSwiperProvider {
   @Trace isEditMode: boolean = false;
   @Trace selectedIds: Set<number> = new Set();
-  // 使用联合类型支持两种数据
-  @Trace displayList: Array<IllustHistoryInfo | NovelHistoryInfo> = [];
-  private allList: Array<IllustHistoryInfo | NovelHistoryInfo> = [];
+  // 使用联合类型支持多种数据
+  @Trace displayList: Array<IllustHistoryInfo | NovelHistoryInfo | FanboxHistoryInfo> = [];
+  private allList: Array<IllustHistoryInfo | NovelHistoryInfo | FanboxHistoryInfo> = [];
 
   // 数据库懒加载，防止 Context 未初始化
   private illustDb: IllustHistoryTable | null = null;
   private novelDb: NovelHistoryTable | null = null;
+  private fanboxDb: FanboxHistoryTable | null = null;
   private keyword: string = '';
 
   private getIllustDB(): IllustHistoryTable {
@@ -35,13 +39,22 @@ export class HistoryViewModel implements IIllustSwiperProvider {
     return this.novelDb;
   }
 
+  private getFanboxDB(): FanboxHistoryTable {
+    if (!this.fanboxDb) this.fanboxDb = new FanboxHistoryTable(_PixState.Context);
+    return this.fanboxDb;
+  }
+
+  private isFanboxMode(): boolean {
+    return appSettings.fanbox_mode;
+  }
+
   private isNovelMode(): boolean {
-    return appSettings.novel_mode;
+    return appSettings.novel_mode && !appSettings.fanbox_mode;
   }
 
   // SwiperProvider 接口实现
   get illustIds(): number[] {
-    if (this.isNovelMode()) return [];
+    if (this.isFanboxMode() || this.isNovelMode()) return [];
     return this.displayList.map(i => Number((i as IllustHistoryInfo).pid));
   }
   get hasMore(): boolean { return false; }
@@ -51,7 +64,10 @@ export class HistoryViewModel implements IIllustSwiperProvider {
   /** 拉取历史记录 */
   async fetchData() {
     try {
-      if (this.isNovelMode()) {
+      if (this.isFanboxMode()) {
+        // FANBOX：投稿 + 创作者混合，按最后浏览时间倒序
+        this.allList = await this.getFanboxDB().queryAll();
+      } else if (this.isNovelMode()) {
         this.allList = await this.getNovelDB().queryAll();
       } else {
         // 主历史页只显示插画记录，漫画历史在漫画页查看
@@ -88,6 +104,34 @@ export class HistoryViewModel implements IIllustSwiperProvider {
       await this.getNovelDB().saveOrUpdate(novel);
     } catch (e) {
       logger.error('addNovelHistory Error', e);
+    }
+  }
+
+  /** 添加 FANBOX 投稿浏览记录（详情页元数据就绪后调用） */
+  async addFanboxPostHistory(post: FanboxPostItem) {
+    try {
+      const item = new FanboxHistoryInfo('post', post.id, post.title);
+      item.coverUrl = post.coverUrl;
+      item.userName = post.creatorName;
+      item.accessTime = Date.now();
+      await this.getFanboxDB().save(item);
+    } catch (e) {
+      logger.error('addFanboxPostHistory Error', e);
+    }
+  }
+
+  /** 添加 FANBOX 创作者浏览记录（创作者页详情就绪后调用） */
+  async addFanboxCreatorHistory(detail: FanboxCreatorDetail) {
+    try {
+      const c = detail.creator;
+      if (c.creatorId.length === 0) return;
+      const item = new FanboxHistoryInfo('creator', c.creatorId, c.name);
+      item.coverUrl = c.iconUrl;
+      item.userName = c.name;
+      item.accessTime = Date.now();
+      await this.getFanboxDB().save(item);
+    } catch (e) {
+      logger.error('addFanboxCreatorHistory Error', e);
     }
   }
 
@@ -156,7 +200,15 @@ export class HistoryViewModel implements IIllustSwiperProvider {
       return;
     }
 
-    if (this.isNovelMode()) {
+    if (this.isFanboxMode()) {
+      // FANBOX：搜索标题、目标 ID、作者名
+      this.displayList = this.allList.filter(i => {
+        const f = i as FanboxHistoryInfo;
+        return f.title.includes(this.keyword) ||
+          f.targetId.includes(this.keyword) ||
+          f.userName.includes(this.keyword);
+      });
+    } else if (this.isNovelMode()) {
       // 小说：搜索标题、ID、作者、标签
       this.displayList = this.allList.filter(i => {
         const n = i as NovelHistoryInfo;
@@ -220,7 +272,9 @@ export class HistoryViewModel implements IIllustSwiperProvider {
     if (this.selectedIds.size === 0) return;
     const idsToDelete = Array.from(this.selectedIds);
 
-    if (this.isNovelMode()) {
+    if (this.isFanboxMode()) {
+      await this.getFanboxDB().deleteByIds(idsToDelete);
+    } else if (this.isNovelMode()) {
       await this.getNovelDB().deleteByIds(idsToDelete);
     } else {
       await this.getIllustDB().deleteByIds(idsToDelete);
@@ -233,13 +287,14 @@ export class HistoryViewModel implements IIllustSwiperProvider {
   /** 清空所有历史 */
   clearAllHistory() {
     if (this.allList.length === 0) return;
-    const typeStr = this.isNovelMode() ? $r('app.string.novel') : $r('app.string.illust');
+    const typeStr = this.isFanboxMode() ? 'FANBOX' : this.isNovelMode() ? $r('app.string.novel') : $r('app.string.illust');
     toastUtil.showAlertDialog({
       title: $r('app.string.clear_browse_history'),
       message: `确定要清空所有${typeStr}浏览历史吗？此操作不可恢复。`,
       alignment: DialogAlignment.Center,
       primaryButton: { value: $r('app.string.clear'), fontColor: Color.Red, action: async () => {
-        if (this.isNovelMode()) await this.getNovelDB().clearAll();
+        if (this.isFanboxMode()) await this.getFanboxDB().clearTable();
+        else if (this.isNovelMode()) await this.getNovelDB().clearAll();
         else await this.getIllustDB().clearByWorkType('illust'); // 只清插画，漫画历史在漫画页管理
         toastUtil.showToast({ message: `已清空${typeStr}浏览历史` });
         await this.fetchData();

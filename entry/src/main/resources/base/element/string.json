@@ -1800,6 +1800,386 @@
     {
       "name": "theme_color_reset",
       "value": "恢复默认"
+    },
+    {
+      "name": "fanbox_free",
+      "value": "免费"
+    },
+    {
+      "name": "fanbox_untitled",
+      "value": "（无标题）"
+    },
+    {
+      "name": "fanbox_sponsoring",
+      "value": "赞助中"
+    },
+    {
+      "name": "fanbox_follow_button",
+      "value": "+ 关注"
+    },
+    {
+      "name": "fanbox_unfollowed_toast",
+      "value": "已取消关注"
+    },
+    {
+      "name": "fanbox_not_logged_in",
+      "value": "尚未登录 FANBOX"
+    },
+    {
+      "name": "fanbox_need_login_toast",
+      "value": "未登录 FANBOX"
+    },
+    {
+      "name": "fanbox_go_login",
+      "value": "去登录"
+    },
+    {
+      "name": "fanbox_login_hint",
+      "value": "登录后可查看关注的创作者投稿"
+    },
+    {
+      "name": "fanbox_creator",
+      "value": "创作者"
+    },
+    {
+      "name": "fanbox_tab_creators",
+      "value": "创作者"
+    },
+    {
+      "name": "fanbox_tab_following",
+      "value": "关注"
+    },
+    {
+      "name": "fanbox_get_user_id_failed",
+      "value": "无法获取用户 ID"
+    },
+    {
+      "name": "fanbox_operation_failed",
+      "value": "操作失败，请重试"
+    },
+    {
+      "name": "fanbox_tab_profile",
+      "value": "个人资料"
+    },
+    {
+      "name": "fanbox_tab_posts",
+      "value": "投稿"
+    },
+    {
+      "name": "fanbox_tab_plans",
+      "value": "方案"
+    },
+    {
+      "name": "fanbox_tab_shop",
+      "value": "商店"
+    },
+    {
+      "name": "fanbox_accept_commissions",
+      "value": "接受约稿"
+    },
+    {
+      "name": "fanbox_stopped_updating",
+      "value": "已停更"
+    },
+    {
+      "name": "fanbox_no_public_posts",
+      "value": "还没有公开投稿"
+    },
+    {
+      "name": "fanbox_no_public_plans",
+      "value": "没有公开方案"
+    },
+    {
+      "name": "fanbox_plan",
+      "value": "方案"
+    },
+    {
+      "name": "fanbox_join_plan",
+      "value": "加入方案"
+    },
+    {
+      "name": "fanbox_fee_per_month",
+      "value": "¥%d/月"
+    },
+    {
+      "name": "fanbox_sponsor_fee",
+      "value": "赞助 ¥%d/月"
+    },
+    {
+      "name": "fanbox_no_shop",
+      "value": "没有开通商店"
+    },
+    {
+      "name": "fanbox_booth_shop",
+      "value": "Booth 商店"
+    },
+    {
+      "name": "fanbox_shop_total",
+      "value": "共 %d 件"
+    },
+    {
+      "name": "fanbox_view_on_booth",
+      "value": "在 Booth 查看全部"
+    },
+    {
+      "name": "fanbox_pixiv_following_tab",
+      "value": "Pixiv 关注"
+    },
+    {
+      "name": "fanbox_sponsoring_tab",
+      "value": "赞助"
+    },
+    {
+      "name": "fanbox_no_following",
+      "value": "还没有关注任何创作者"
+    },
+    {
+      "name": "fanbox_pixiv_following_empty",
+      "value": "你在 Pixiv 关注的创作者还没有开通 FANBOX"
+    },
+    {
+      "name": "fanbox_no_sponsoring",
+      "value": "还没有赞助任何创作者"
+    },
+    {
+      "name": "fanbox_plan_title_fee",
+      "value": "%s · ¥%d/月"
+    },
+    {
+      "name": "fanbox_no_tagged_posts",
+      "value": "该标签下还没有投稿"
+    },
+    {
+      "name": "fanbox_plan_detail_title",
+      "value": "方案详情"
+    },
+    {
+      "name": "fanbox_plan_posts_count",
+      "value": "方案投稿（%d）"
+    },
+    {
+      "name": "fanbox_sponsor_this_plan_fee",
+      "value": "赞助此方案 ¥%d/月"
+    },
+    {
+      "name": "fanbox_sponsor_this_plan",
+      "value": "赞助此方案"
+    },
+    {
+      "name": "fanbox_loading_plan_posts",
+      "value": "正在加载方案投稿"
+    },
+    {
+      "name": "fanbox_no_plan_posts",
+      "value": "该方案暂无可见投稿"
+    },
+    {
+      "name": "fanbox_post_title",
+      "value": "FANBOX 投稿"
+    },
+    {
+      "name": "fanbox_sponsors_only_badge",
+      "value": "仅赞助者可见"
+    },
+    {
+      "name": "fanbox_body_loading",
+      "value": "正文加载中…"
+    },
+    {
+      "name": "fanbox_post_sponsors_only",
+      "value": "该投稿仅赞助者可见"
+    },
+    {
+      "name": "fanbox_sponsor_to_unlock_fee",
+      "value": "赞助 ¥%d/月 以上即可解锁"
+    },
+    {
+      "name": "fanbox_sponsor_to_unlock",
+      "value": "赞助创作者即可解锁"
+    },
+    {
+      "name": "fanbox_sponsor_unlock_fee",
+      "value": "赞助 ¥%d/月 解锁"
+    },
+    {
+      "name": "fanbox_sponsor_unlock",
+      "value": "赞助创作者解锁"
+    },
+    {
+      "name": "fanbox_body_unavailable",
+      "value": "正文暂不可用"
+    },
+    {
+      "name": "fanbox_body_unavailable_hint",
+      "value": "正文需要经网页通道加载，当前网络环境无法打开 fanbox.cc（可尝试系统代理后重试）"
+    },
+    {
+      "name": "fanbox_attachment_unavailable",
+      "value": "附件暂不可用"
+    },
+    {
+      "name": "fanbox_attachment_saving_another",
+      "value": "正在保存上一个附件…"
+    },
+    {
+      "name": "fanbox_attachment_fetching",
+      "value": "正在获取附件…"
+    },
+    {
+      "name": "fanbox_attachment_saved",
+      "value": "附件已保存"
+    },
+    {
+      "name": "fanbox_attachment_save_failed",
+      "value": "附件保存失败"
+    },
+    {
+      "name": "fanbox_attachment",
+      "value": "附件"
+    },
+    {
+      "name": "fanbox_sponsor_web_title",
+      "value": "赞助"
+    },
+    {
+      "name": "fanbox_featured_creators",
+      "value": "精选创作者"
+    },
+    {
+      "name": "fanbox_following_posts",
+      "value": "关注的投稿"
+    },
+    {
+      "name": "fanbox_followed_empty",
+      "value": "关注的创作者还没有投稿"
+    },
+    {
+      "name": "fanbox_followed_empty_hint",
+      "value": "可以在上方发现推荐的创作者"
+    },
+    {
+      "name": "fanbox_search_placeholder",
+      "value": "搜索 FANBOX 创作者"
+    },
+    {
+      "name": "fanbox_search_hint",
+      "value": "输入关键词搜索 FANBOX 创作者"
+    },
+    {
+      "name": "fanbox_history_search_placeholder",
+      "value": "搜索浏览历史"
+    },
+    {
+      "name": "fanbox_mode_name",
+      "value": "饭盒"
+    },
+    {
+      "name": "fanbox_mode_entered",
+      "value": "已进入 FANBOX 模式"
+    },
+    {
+      "name": "fanbox_mode_exited",
+      "value": "已退出 FANBOX 模式"
+    },
+    {
+      "name": "fanbox_image",
+      "value": "FANBOX 图片"
+    },
+    {
+      "name": "fanbox_category_illustrations",
+      "value": "插画"
+    },
+    {
+      "name": "fanbox_category_manga",
+      "value": "漫画"
+    },
+    {
+      "name": "fanbox_category_novels",
+      "value": "小说"
+    },
+    {
+      "name": "fanbox_category_vtuber",
+      "value": "VTuber"
+    },
+    {
+      "name": "fanbox_category_youtuber",
+      "value": "YouTuber·主播"
+    },
+    {
+      "name": "fanbox_category_3d",
+      "value": "3D"
+    },
+    {
+      "name": "fanbox_category_games",
+      "value": "游戏"
+    },
+    {
+      "name": "fanbox_category_software",
+      "value": "软件·硬件"
+    },
+    {
+      "name": "fanbox_category_music",
+      "value": "音乐"
+    },
+    {
+      "name": "fanbox_category_audibles",
+      "value": "语音作品"
+    },
+    {
+      "name": "fanbox_category_singer",
+      "value": "声优·歌手"
+    },
+    {
+      "name": "fanbox_category_merch",
+      "value": "手作·周边"
+    },
+    {
+      "name": "fanbox_category_cosplay",
+      "value": "Cosplay"
+    },
+    {
+      "name": "fanbox_category_movies",
+      "value": "影像·动画"
+    },
+    {
+      "name": "fanbox_category_art",
+      "value": "绘画·摄影"
+    },
+    {
+      "name": "fanbox_category_other",
+      "value": "其他"
+    },
+    {
+      "name": "fanbox_home_shuffle",
+      "value": "主页投稿乱序展示"
+    },
+    {
+      "name": "fanbox_home_shuffle_sub",
+      "value": "FANBOX 主页每次刷新随机排列关注投稿"
+    },
+    {
+      "name": "fanbox_auto_export",
+      "value": "饭盒下载自动导出"
+    },
+    {
+      "name": "fanbox_auto_export_sub",
+      "value": "下载完成后按文件类型自动导出：图片/视频入相册，其余文件导出"
+    },
+    {
+      "name": "fanbox_badge_attachment",
+      "value": "附件"
+    },
+    {
+      "name": "fanbox_badge_cover",
+      "value": "封面"
+    },
+    {
+      "name": "fanbox_badge_profile",
+      "value": "资料"
+    },
+    {
+      "name": "fanbox_file_not_found_or_saved",
+      "value": "文件不存在或已保存"
     }
   ]
 }

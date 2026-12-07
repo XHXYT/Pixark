@@ -108,6 +108,27 @@ export default class DownloadRecordInfo {
   series_title: string = '';
 
   /**
+   * 下载发起时的应用模式：'novel'（小说模式下下载）或 ''（插画模式/旧数据）
+   * 小说模式下下载的插画据此同时显示在小说侧下载列表（带「插画」标记）
+   */
+  @Column({ name: 'source_mode', type: 'TEXT' })
+  source_mode: string = '';
+
+  /**
+   * FANBOX 来源投稿 ID（work_type='fanbox' 时有效；空 = 非投稿来源图片/旧数据）
+   * 下载管理列表据此提供跳转投稿详情按钮
+   */
+  @Column({ name: 'fanbox_post_id', type: 'TEXT', defaultValue: '' })
+  fanbox_post_id: string = '';
+
+  /**
+   * FANBOX 来源创作者 ID（work_type='fanbox' 时有效；空 = 旧数据）
+   * 下载管理列表据此提供跳转创作者详情按钮
+   */
+  @Column({ name: 'fanbox_creator_id', type: 'TEXT', defaultValue: '' })
+  fanbox_creator_id: string = '';
+
+  /**
    * 创建时间
    */
   @Column({ name: 'create_time', type: 'INTEGER', notNull: true })

@@ -9,8 +9,16 @@ import { toastUtil } from '../common/utils/ToastUtils';
 import { pixiv } from '../services/PixivService';
 import { appSettings } from '../common/entity/SettingsModel';
 import { muteFilter } from '../services/MuteFilter';
+import { fanboxService } from '../services/fanbox/FanboxService';
+import { FanboxCreatorItem, FanboxFeaturedTag } from '../services/fanbox/FanboxModels';
 
 const logger = createLogger('SearchViewModel')
+
+/** FANBOX 推荐标签兜底热词（精选标签数据不足时补位，纯文字格子） */
+const FANBOX_FALLBACK_TAGS: string[] = [
+  'VTuber', 'イラスト', '漫画', '音楽', 'ASMR', '写真',
+  'ゲーム', 'コスプレ', '小説', 'ボイス', '3Dモデル', 'アニメ'
+];
 
 /** 搜索排序方式 */
 export type SearchSortOption = 'date_desc' | 'date_asc' | 'popular';
@@ -37,6 +45,8 @@ class SearchViewModel implements IIllustSwiperProvider {
   @Trace searchHistory: SearchHistoryInfo[] = []
   // 推荐标签
   @Trace trendingTags: PixivTrendingTag[] = [];
+  // FANBOX 推荐标签（fanbox_mode：tag.getFeatured 多创作者合并）
+  @Trace fanboxTrendingTags: FanboxFeaturedTag[] = [];
   // 搜索建议
   @Trace suggestions: SuggestionItem[] = [];
   // 搜索结果(插画)
@@ -62,6 +72,12 @@ class SearchViewModel implements IIllustSwiperProvider {
   private lastSearchedIllustKeyword: string = '';
   private lastSearchedNovelKeyword: string = '';
   private lastSearchedUserKeyword: string = '';
+  private lastSearchedFanboxKeyword: string = '';
+
+  // FANBOX 创作者搜索结果（fanbox_mode：搜索语义为创作者，不走插画/小说/画师分支）
+  @Trace fanboxCreators: FanboxCreatorItem[] = [];
+  /** FANBOX 创作者搜索下一页页码（-1 表示没有更多） */
+  private fanboxNextPage: number = -1;
 
   private debounceTimerId: number = -1;
   private searchHistoryDB: SearchHistoryTable | null = null;
@@ -100,8 +116,22 @@ class SearchViewModel implements IIllustSwiperProvider {
     this.lastSearchedIllustKeyword = '';
     this.lastSearchedNovelKeyword = '';
     this.lastSearchedUserKeyword = '';
+    // 清空 FANBOX 创作者搜索状态
+    this.fanboxCreators = [];
+    this.fanboxNextPage = -1;
+    this.lastSearchedFanboxKeyword = '';
+    // 清空 FANBOX 推荐标签
+    this.fanboxTrendingTags = [];
     // 清空当前关键词
     this.keyword = '';
+  }
+
+  /** 搜索历史归属模式：FANBOX 搜索语义独立，历史单独记录 */
+  private historyMode(): 'illust' | 'novel' | 'fanbox' {
+    if (appSettings.fanbox_mode) {
+      return 'fanbox';
+    }
+    return appSettings.novel_mode ? 'novel' : 'illust';
   }
 
   // 获取数据库实例，实现懒加载
@@ -124,14 +154,63 @@ class SearchViewModel implements IIllustSwiperProvider {
     this.resetSearchState();
     try {
       // await this.getDB().fixNullSearchType();
-      const mode = appSettings.novel_mode ? 'novel' : 'illust';
+      const mode = this.historyMode();
       const values = await this.getDB().queryByMode(mode)
       this.searchHistory = values
     } catch (e) {
       logger.error('[DB_INIT] 加载搜索历史失败: ', e);
     }
+    if (appSettings.fanbox_mode) {
+      // FANBOX 模式：推荐标签走 tag.getFeatured（创作者精选标签合并），不请求 pixiv 热门标签
+      this.trendingTags = [];
+      await this.loadFanboxTrendingTags();
+      return;
+    }
     // 立即拉热门标签（Token 过期由 401 自愈等待静默刷新后重试），失败自动重试一次
     await this.loadTrendingTags(true);
+  }
+
+  /**
+   * FANBOX 推荐标签：推荐创作者（listRecommended）前 8 个的精选标签
+   * （tag.getFeatured，带封面+投稿数）并行合并去重，按投稿数降序截 24 个；
+   * 结果不足时用内置热词补位（纯文字格子）
+   */
+  private async loadFanboxTrendingTags(): Promise<void> {
+    try {
+      const creators = await fanboxService.listRecommended(12);
+      const seen = new Set<string>();
+      const tags: FanboxFeaturedTag[] = [];
+      const targets = creators.slice(0, 8);
+      const results: FanboxFeaturedTag[][] = await Promise.all(targets.map((c: FanboxCreatorItem) =>
+        fanboxService.getFeaturedTags(c.creatorId).catch((): FanboxFeaturedTag[] => [])));
+      for (const list of results) {
+        for (const t of list) {
+          if (seen.has(t.tag)) {
+            continue;
+          }
+          seen.add(t.tag);
+          tags.push(t);
+        }
+      }
+      tags.sort((a: FanboxFeaturedTag, b: FanboxFeaturedTag) => b.count - a.count);
+      const merged = tags.slice(0, 24);
+      // 不足 8 个时补内置热词
+      for (const word of FANBOX_FALLBACK_TAGS) {
+        if (merged.length >= 12) {
+          break;
+        }
+        if (!seen.has(word)) {
+          const t = new FanboxFeaturedTag();
+          t.tag = word;
+          merged.push(t);
+          seen.add(word);
+        }
+      }
+      this.fanboxTrendingTags = merged;
+      logger.info(`loadFanboxTrendingTags: ${merged.length} tags`);
+    } catch (e) {
+      logger.error(`加载 FANBOX 推荐标签失败: ${JSON.stringify(e)}`);
+    }
   }
 
   /** 拉取推荐标签；retry 为 true 时失败 2.5s 后自动重试一次（兜底冷启动网络抖动） */
@@ -251,6 +330,20 @@ class SearchViewModel implements IIllustSwiperProvider {
     if (!this.keyword) return;
     this.showSuggestions = false
 
+    // FANBOX 模式：搜索 FANBOX 创作者
+    if (appSettings.fanbox_mode) {
+      if (!force && this.keyword === this.lastSearchedFanboxKeyword) return;
+      try {
+        const page = await fanboxService.searchCreators(this.keyword, 0);
+        this.fanboxCreators = page.items;
+        this.fanboxNextPage = page.nextPage;
+        this.lastSearchedFanboxKeyword = this.keyword;
+      } catch (e) {
+        logger.error(`[FANBOX 创作者搜索失败] ${JSON.stringify(e)}`);
+      }
+      return;
+    }
+
     let shouldRequest = true;
     if (!force) {
       if (this.searchType === 'illust' && this.keyword === this.lastSearchedIllustKeyword) shouldRequest = false;
@@ -285,6 +378,37 @@ class SearchViewModel implements IIllustSwiperProvider {
   // 加载更多
   async loadMoreSearchResult() {
     if (this.isLoadingMore) return; // 防抖
+
+    // FANBOX 模式：加载更多创作者
+    if (appSettings.fanbox_mode) {
+      if (this.fanboxNextPage < 0 || this.lastSearchedFanboxKeyword.length === 0) {
+        if (this.fanboxCreators.length > 0) {
+          toastUtil.showToast({ message: $r('app.string.search_not_tips') });
+        }
+        return;
+      }
+      this.isLoadingMore = true;
+      try {
+        const page = await fanboxService.searchCreators(this.lastSearchedFanboxKeyword, this.fanboxNextPage);
+        // 翻页去重
+        const seen = new Set<string>();
+        this.fanboxCreators.forEach((c: FanboxCreatorItem) => seen.add(c.creatorId));
+        const merged = this.fanboxCreators.slice();
+        for (const c of page.items) {
+          if (!seen.has(c.creatorId)) {
+            merged.push(c);
+            seen.add(c.creatorId);
+          }
+        }
+        this.fanboxCreators = merged;
+        this.fanboxNextPage = page.nextPage;
+      } catch (e) {
+        logger.error(`[FANBOX 搜索加载更多失败] ${JSON.stringify(e)}`);
+      } finally {
+        this.isLoadingMore = false;
+      }
+      return;
+    }
 
     const nextUrl = this.searchType === 'illust' ? this.IllustNextUrl :
       this.searchType === 'novel' ? this.novelNextUrl : this.userNextUrl;
@@ -328,12 +452,17 @@ class SearchViewModel implements IIllustSwiperProvider {
   async handleSearchInput(input: string, type: 'illust' | 'user' | 'novel' = 'illust', force = false) {
     const text = input.trim();
     // 存数据库
-    const currentMode = appSettings.novel_mode ? 'novel' : 'illust';
+    const currentMode = this.historyMode();
     this.getDB().saveOrUpdate(text, currentMode).then(async () => {
       const values = await this.getDB().queryByMode(currentMode)
       this.searchHistory = values
     })
     if (!text) return;
+    // FANBOX 模式：creatorId 为字符串，无纯数字 ID 跳转语义，直接关键词搜索创作者
+    if (appSettings.fanbox_mode) {
+      this.doSearch(force);
+      return;
+    }
     // 判断是否为纯数字（作品 ID 或用户 ID）
     const isNumber = /^\d+$/.test(text);
     if (isNumber) {
@@ -381,18 +510,20 @@ class SearchViewModel implements IIllustSwiperProvider {
   }
 
   handleLongPressGesture(item: PixivTrendingTag) {
-    // 长按进入详情页：小说模式趋势标签内嵌的是小说（for_android filter），
-    // 按当前模式决定跳小说详情还是插画详情
-    if (appSettings.novel_mode) {
-      const params: NovelDetailParams = { id: item.illust.id };
-      PixState.pushPage('novel_detail', params, true);
-    } else {
-      const params: DetailPageParams = { id: item.illust.id, illust: item.illust };
-      PixState.pushPage('illust_detail', params, true);
-    }
+    // 长按进入详情页：热门标签内嵌对象（illust 字段）始终是插画
+    // （小说模式 /v1/trending-tags/novel 内嵌的也是插画 id，传给小说详情必 404），
+    // 无论哪种模式都跳插画详情，顺带传入完整对象免二次请求
+    const params: DetailPageParams = { id: item.illust.id, illust: item.illust };
+    PixState.pushPage('illust_detail', params, true);
   }
 
   updateSuggestions(input: string) {
+    // FANBOX 模式：无标签联想数据源，不展示搜索建议
+    if (appSettings.fanbox_mode) {
+      this.showSuggestions = false;
+      this.suggestions = [];
+      return;
+    }
     this.showSuggestions = true
     if (this.debounceTimerId !== -1) {
       clearTimeout(this.debounceTimerId);
@@ -423,7 +554,7 @@ class SearchViewModel implements IIllustSwiperProvider {
     }, async (err, data) => {
       if (data?.index === 1) {
         // 只清空当前模式的历史
-        const currentMode = appSettings.novel_mode ? 'novel' : 'illust';
+        const currentMode = this.historyMode();
         await this.getDB().clearAll(currentMode)
         this.searchHistory = []
         this.searchHistoryEdit = false

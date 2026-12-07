@@ -102,6 +102,26 @@ export class _PixState {
     return TabBarAvoidHeight(PixState.widthBp, PixState.heightBp);
   }
 
+  /**
+   * 底部悬浮 Tab 栏（barOverlap）遮挡内容的补偿值，供各 Tab 页滚动列表
+   * .contentEndOffset() 使用：避让高度（无避让时退化为页边距）+ Tab 栏高度；
+   * 竖排/百分比栏高（平板横屏侧边栏）返回 0，无底部遮挡
+   */
+  @Computed
+  get tabBarEndOffset(): number {
+    const avoidance = this.bottomRectHeight === 0 ? this.PageMarginValue : this.bottomRectHeight;
+    const barHeight = this.TabBarHeight;
+    if (typeof barHeight === 'number') {
+      return avoidance + barHeight;
+    }
+    const trimmed = barHeight.trim();
+    if (trimmed.includes('%')) {
+      return 0;
+    }
+    const match = trimmed.match(/(\d+(\.\d+)?)/);
+    return avoidance + (match ? parseFloat(match[1]) : 0);
+  }
+
   @Monitor('pageStack')
   onPageStackChange() {
     if (this.currentTab == 3 && this.pageStack.size() <= 1 ) {

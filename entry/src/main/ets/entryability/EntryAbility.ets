@@ -79,6 +79,8 @@ export default class EntryAbility extends UIAbility {
       } catch (error) {
         logger.error(`WindowStage`, `Failed to get the Main Window, ${error}`)
       }
+      // 主题令牌兜底：onCreate 异步初始化与页面加载存在竞态，确保 loadContent 完成后应用级主题已生效
+      SettingsUtils.setThemeColor();
       logger.info('WindowStage', 'Succeeded in loading the content.');
     });
   }

@@ -156,14 +156,29 @@
       "buildFunction": "FanboxLoginPage"
     },
     {
-      "name": "fanbox_home",
-      "pageSourceFile": "src/main/ets/view/fanbox/FanboxHomePage.ets",
-      "buildFunction": "FanboxHomePage"
+      "name": "fanbox_creator",
+      "pageSourceFile": "src/main/ets/view/fanbox/FanboxCreatorPage.ets",
+      "buildFunction": "FanboxCreatorPage"
     },
     {
       "name": "fanbox_post_detail",
       "pageSourceFile": "src/main/ets/view/fanbox/FanboxPostDetailPage.ets",
       "buildFunction": "FanboxPostDetailPage"
+    },
+    {
+      "name": "fanbox_tagged",
+      "pageSourceFile": "src/main/ets/view/fanbox/FanboxTaggedPage.ets",
+      "buildFunction": "FanboxTaggedPage"
+    },
+    {
+      "name": "fanbox_plan_detail",
+      "pageSourceFile": "src/main/ets/view/fanbox/FanboxPlanDetailPage.ets",
+      "buildFunction": "FanboxPlanDetailPage"
+    },
+    {
+      "name": "fanbox_web",
+      "pageSourceFile": "src/main/ets/view/fanbox/FanboxWebPage.ets",
+      "buildFunction": "FanboxWebPage"
     }
   ]
 }

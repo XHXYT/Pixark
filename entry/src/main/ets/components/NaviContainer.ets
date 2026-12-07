@@ -2,6 +2,7 @@ import UIConstants from "../common/constants/UIConstants"
 import { PixState } from "../entryability/AppState"
 import { KeyCode } from "@kit.InputKit"
 import { batchSelect } from './BatchSelect'
+import { globalCover } from './GlobalCover'
 
 
 @ComponentV2
@@ -58,6 +59,11 @@ export struct NaviContainer {
         batchSelect.cancel()
         return true
       }
+      // 全局全屏模态打开中：返回先关闭模态，不退出页面
+      if (globalCover.visible) {
+        globalCover.close()
+        return true
+      }
       return this.onBackPressed()
     })
     .onKeyEvent((event: KeyEvent) => {
@@ -66,6 +72,11 @@ export struct NaviContainer {
           // 批量选择模式：ESC 先退出选择，不弹栈
           if (batchSelect.active) {
             batchSelect.cancel()
+            return
+          }
+          // 全局全屏模态打开中：ESC 先关闭模态，不弹栈
+          if (globalCover.visible) {
+            globalCover.close()
             return
           }
           if (!this.onBackPressed()) {

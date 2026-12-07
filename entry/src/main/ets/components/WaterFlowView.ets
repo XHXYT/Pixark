@@ -30,7 +30,9 @@ export struct WaterFlowView {
   @Param withUnfavorite: boolean = false
 
   @Event onCardClick: (illust: PixivIllust) => void
-  @Event onReachEnd: () => void
+  // 默认空实现：主页场景不接触底（外层 List 统一分页），自滚页面自行传入
+  @Event onReachEnd: () => void = () => {
+  }
   @Event onUnfavorited: () => void = () => {
   }
 
@@ -41,77 +43,81 @@ export struct WaterFlowView {
 
   build() {
     WaterFlow() {
-      ForEach(this.illustList, (illust: PixivIllust) => {
-        FlowItem() {
-          // 卡片容器：圆角和裁剪统一在外层处理，图片自身不再单独设圆角
-          Column() {
-            PixivImageComponent({
-              showHTips: showHTips(illust),
-              showAISign: isAIIllust(illust),
-              imageUrl: ImageUtils.getImageUrlByQuality(illust.image_urls, appSettings.image_preview_quality),
-              imageObjectFit: ImageFit.Auto,
-              imageWidth: '100%',
-            })
-              .id(CardUtil.getFlowItemIdByIndex(illust.id))
-            // 信息行：左侧标题/作者，右侧收藏按钮（可在偏好设置中关闭）
-            if (appSettings.show_illust_title) {
-              Row({ space: 8 }) {
-                Column({ space: 2 }) {
-                  Text(illust.title)
-                    .fontSize(13)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor($r('sys.color.font_primary'))
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .width('100%')
-                  Text(illust.user?.name || '')
-                    .fontSize(11)
-                    .fontColor($r('sys.color.font_secondary'))
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .width('100%')
-                }
-                .layoutWeight(1)
-                .alignItems(HorizontalAlign.Start)
+      // ForEach 为全量渲染；Repeat 懒加载 + 节点复用（图片组件 @Monitor('imageUrl') 换绑自动重载）
+      Repeat(this.illustList)
+        .each((repeatItem: RepeatItem<PixivIllust>) => {
+          FlowItem() {
+            // 卡片容器：圆角和裁剪统一在外层处理，图片自身不再单独设圆角
+            Column() {
+              PixivImageComponent({
+                showHTips: showHTips(repeatItem.item),
+                showAISign: isAIIllust(repeatItem.item),
+                imageUrl: ImageUtils.getImageUrlByQuality(repeatItem.item.image_urls, appSettings.image_preview_quality),
+                imageObjectFit: ImageFit.Auto,
+                imageWidth: '100%',
+              })
+                .id(CardUtil.getFlowItemIdByIndex(repeatItem.item.id))
+              // 信息行：左侧标题/作者，右侧收藏按钮（可在偏好设置中关闭）
+              if (appSettings.show_illust_title) {
+                Row({ space: 8 }) {
+                  Column({ space: 2 }) {
+                    Text(repeatItem.item.title)
+                      .fontSize(13)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor($r('sys.color.font_primary'))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                    Text(repeatItem.item.user?.name || '')
+                      .fontSize(11)
+                      .fontColor($r('sys.color.font_secondary'))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
 
-                CardFavoriteButton({ illust: illust })
+                  CardFavoriteButton({ illust: repeatItem.item })
+                }
+                .width('100%')
+                .padding({ left: 10, right: 4, top: 8, bottom: 8 })
               }
-              .width('100%')
-              .padding({ left: 10, right: 4, top: 8, bottom: 8 })
             }
+            .width('100%')
+            .borderRadius(16)
+            .clip(true)
+            .backgroundColor($r('sys.color.comp_background_tertiary'))
+            // 卡片阴影（AnimeZ 主页列表同款）
+            .shadow({
+              radius: 14,
+              color: $r('app.color.card_shadow_color'),
+              offsetX: 6,
+              offsetY: 6
+            })
+            // 多选模式：右上角选择圈（overlay 不参与布局测量，不影响卡片尺寸链）
+            .overlay(this.SelectBadge(repeatItem.item), { align: Alignment.TopEnd })
+            .onClick(() => {
+              // 多选模式：点卡片切换勾选；正常模式：进详情
+              if (batchSelect.active) {
+                batchSelect.toggle(repeatItem.item.id)
+              } else {
+                this.onCardClick(repeatItem.item)
+              }
+            })
+            .gesture(LongPressGesture()
+              .onAction(() => {
+                // 长按进入多选并勾选当前卡片（传列表提供者：加载更多换数组后仍取最新）
+                batchSelect.activate(this.getUIContext(), (): PixivIllust[] => this.illustList, repeatItem.item.id,
+                  this.withUnfavorite ? {
+                    withUnfavorite: true,
+                    onUnfavorited: (): void => this.onUnfavorited()
+                  } : undefined)
+              }))
           }
-          .width('100%')
-          .borderRadius(16)
-          .clip(true)
-          .backgroundColor($r('sys.color.comp_background_tertiary'))
-          // 卡片阴影（AnimeZ 主页列表同款）
-          .shadow({
-            radius: 14,
-            color: $r('app.color.card_shadow_color'),
-            offsetX: 6,
-            offsetY: 6
-          })
-          // 多选模式：右上角选择圈（overlay 不参与布局测量，不影响卡片尺寸链）
-          .overlay(this.SelectBadge(illust), { align: Alignment.TopEnd })
-          .onClick(() => {
-            // 多选模式：点卡片切换勾选；正常模式：进详情
-            if (batchSelect.active) {
-              batchSelect.toggle(illust.id)
-            } else {
-              this.onCardClick(illust)
-            }
-          })
-          .gesture(LongPressGesture()
-            .onAction(() => {
-              // 长按进入多选并勾选当前卡片（传列表提供者：加载更多换数组后仍取最新）
-              batchSelect.activate(this.getUIContext(), (): PixivIllust[] => this.illustList, illust.id,
-                this.withUnfavorite ? {
-                  withUnfavorite: true,
-                  onUnfavorited: (): void => this.onUnfavorited()
-                } : undefined)
-            }))
-        }
-      }, (iilust: PixivIllust) => `${iilust.id}${iilust.title}`)
+        })
+        .key((illust: PixivIllust) => `${illust.id}${illust.title}`)
+        .virtualScroll()
     }
     .rowsGap(10)
     .columnsGap(10)
@@ -172,6 +178,15 @@ struct CardFavoriteButton {
     this.isFav = this.illust.is_bookmarked
   }
 
+  /**
+   * 节点复用（Repeat virtualScroll 默认 reusable）换绑新插画时重置本地收藏态，防串数据
+   */
+  @Monitor('illust')
+  onIllustChanged(): void {
+    this.isFav = this.illust.is_bookmarked
+    this.busy = false
+  }
+
   build() {
     SymbolGlyph(this.isFav ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'))
       .fontSize(18)
@@ -188,23 +203,29 @@ struct CardFavoriteButton {
     }
     this.busy = true
     const target: boolean = !this.isFav
+    // 复用换绑守卫：请求期间节点被复用成别的插画时，结果不回写新对象/UI
+    const startedIllust = this.illust
     // 乐观更新 UI 与数据对象（保证跳转详情页时状态一致）
     this.isFav = target
-    this.illust.is_bookmarked = target
+    startedIllust.is_bookmarked = target
     try {
       if (target) {
-        await pixiv.addBookmark(this.illust.id, appSettings.private_collecting ? 'private' : 'public')
+        await pixiv.addBookmark(startedIllust.id, appSettings.private_collecting ? 'private' : 'public')
       } else {
-        await pixiv.deleteBookmark(this.illust.id)
+        await pixiv.deleteBookmark(startedIllust.id)
       }
     } catch (e) {
-      // 失败回滚
-      this.isFav = !target
-      this.illust.is_bookmarked = !target
+      // 失败回滚（数据对象回滚到请求发起时的对象，UI 仅在未换绑时回滚）
+      startedIllust.is_bookmarked = !target
+      if (this.illust === startedIllust) {
+        this.isFav = !target
+      }
       toastUtil.showToast({ message: '收藏失败' })
       logger.error(`卡片收藏失败: ${JSON.stringify(e)}`)
     } finally {
-      this.busy = false
+      if (this.illust === startedIllust) {
+        this.busy = false
+      }
     }
   }
 }

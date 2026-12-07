@@ -10,12 +10,11 @@ import { photoAccessHelper } from "@kit.MediaLibraryKit";
 import { toastUtil } from "../common/utils/ToastUtils";
 import { appSettings } from "../common/entity/SettingsModel";
 import { ImageUtils } from "../common/utils/ImageUtils";
-import { DEFAULT_IMAGE_HOST, NetworkMode, networkModeState } from "../services/direct/NetworkModeState";
-import { PIXIV_DIRECT_DOMAINS } from "../services/direct/PixivHosts";
+import { DEFAULT_IMAGE_HOST } from "../services/direct/NetworkModeState";
 import { pixiv } from "../services/PixivService";
 import { ugoiraCache } from "../services/direct/UgoiraCache";
 import { encodeAnimatedGif } from "../common/utils/GifEncoder";
-import { _PixState } from "../entryability/AppState";
+import { _PixState, PixState } from "../entryability/AppState";
 import { downloadNotifier } from "../common/utils/DownloadNotifier";
 import { NovelDetailViewModel } from "./NovelDetailViewModel";
 import { EpubBook, EpubFragments, buildEpubBytes } from "../services/EpubWriter";
@@ -63,9 +62,7 @@ export class DownloadsViewModel {
 
   private downloadDir = ""
   private context: common.Context | null = null
-  // 轮询定时器、系统任务代理缓存、已完成任务去重
-  private syncTimer: number | null = null
-  private taskCache: Map<string, request.agent.Task> = new Map()
+  // 已完成任务去重
   private completedHandled: Set<string> = new Set()
   // 应用内直连下载：进行中/已取消任务集合（fetchBytes 不支持中断，取消靠标记丢弃结果）
   private directRunning: Set<string> = new Set()
@@ -74,12 +71,6 @@ export class DownloadsViewModel {
   private saveChain: Promise<void> = Promise.resolve()
   // 动图（ugoira）转 GIF 导出进行中标记（合成占 CPU，同一时间只允许一个）
   private ugoiraGifRunning: boolean = false
-
-  // 公共请求头
-  private readonly PIXIV_HEADERS: Record<string, string> = {
-    "Referer": "https://www.pixiv.net/",
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-  };
 
   /** 初始化下载目录 */
   async initDownLoad(context: common.Context) {
@@ -104,10 +95,14 @@ export class DownloadsViewModel {
       [request.agent.State.COMPLETED], // 2: 已完成
       [request.agent.State.STOPPED, request.agent.State.FAILED] // 3: 失败
     ];
-    // 模式过滤：小说模式显示小说记录+小说封面图记录，插画模式只显示插画/图片记录（novel_mode 为 @Trace，切换模式自动刷新）
-    const modeFiltered = appSettings.novel_mode
-      ? this.tasks.filter(d => this.isNovelRecord(d) || this.isNovelCoverRecord(d))
-      : this.tasks.filter(d => !this.isNovelRecord(d) && !this.isNovelCoverRecord(d));
+    // 模式过滤：FANBOX 模式只显示 FANBOX 图片下载记录（FANBOX 仅图片可触发下载）；
+    // 小说模式显示小说记录+小说封面图记录+小说模式下下载的插画（带「插画」标记），
+    // 插画模式只显示插画/图片记录（novel_mode/fanbox_mode 为 @Trace，切换模式自动刷新）
+    const modeFiltered = appSettings.fanbox_mode
+      ? this.tasks.filter(d => this.isFanboxRecord(d))
+      : appSettings.novel_mode
+        ? this.tasks.filter(d => this.isNovelSideRecord(d))
+        : this.tasks.filter(d => !this.isNovelRecord(d) && !this.isNovelCoverRecord(d) && !this.isFanboxRecord(d));
     const targetStatus = statusList[this.currentPage] ?? null;
     return targetStatus
       ? modeFiltered.filter(d => targetStatus.includes(d.status))
@@ -116,9 +111,11 @@ export class DownloadsViewModel {
 
   /** 当前模式下可见的任务（批量操作范围与列表一致） */
   private get modeVisibleTasks(): DownloadRecordInfo[] {
-    return appSettings.novel_mode
-      ? this.tasks.filter(d => this.isNovelRecord(d) || this.isNovelCoverRecord(d))
-      : this.tasks.filter(d => !this.isNovelRecord(d) && !this.isNovelCoverRecord(d));
+    return appSettings.fanbox_mode
+      ? this.tasks.filter(d => this.isFanboxRecord(d))
+      : appSettings.novel_mode
+        ? this.tasks.filter(d => this.isNovelSideRecord(d))
+        : this.tasks.filter(d => !this.isNovelRecord(d) && !this.isNovelCoverRecord(d) && !this.isFanboxRecord(d));
   }
 
   /** 切换编辑模式 */
@@ -161,17 +158,34 @@ export class DownloadsViewModel {
     return record.work_type === 'novel_cover';
   }
 
-  /** 判断记录的下载 URL 当前是否处于直连模式（compat/ech 且域名在直连管理范围内） */
-  private shouldRouteDirect(record: DownloadRecordInfo): boolean {
-    const match = record.url.match(new RegExp('^https?://([^/:?]+)'));
-    const host = match ? match[1] : '';
-    return host !== '' && PIXIV_DIRECT_DOMAINS.includes(host)
-      && networkModeState.getModeForHost(host) !== NetworkMode.STANDARD;
+  /** 小说侧列表可见：小说/封面记录，以及小说模式下下载的插画（source_mode 标记） */
+  isNovelSideRecord(record: DownloadRecordInfo): boolean {
+    return this.isNovelRecord(record) || this.isNovelCoverRecord(record) || record.source_mode === 'novel';
+  }
+
+  /** 是否为 FANBOX 下载记录（图片/附件，仅 FANBOX 模式列表可见） */
+  isFanboxRecord(record: DownloadRecordInfo): boolean {
+    return record.work_type === 'fanbox' || record.work_type === 'fanbox_file';
+  }
+
+  /** 是否为 FANBOX 附件文件下载记录（投稿正文 file 块，mp4/zip 等；完成后按媒体类型分流保存） */
+  isFanboxFileRecord(record: DownloadRecordInfo): boolean {
+    return record.work_type === 'fanbox_file';
+  }
+
+  /** 是否为 FANBOX 封面图下载记录（投稿封面，URL 含 /cover/ 段区分正文图） */
+  isFanboxCoverRecord(record: DownloadRecordInfo): boolean {
+    return record.work_type === 'fanbox' && record.url.indexOf('/cover/') >= 0;
+  }
+
+  /** 是否为 FANBOX 创作者资料图下载记录（个人资料页展示图，URL 含 /images/creator/ 段） */
+  isFanboxProfileImageRecord(record: DownloadRecordInfo): boolean {
+    return record.work_type === 'fanbox' && record.url.indexOf('/images/creator/') >= 0;
   }
 
   /**
-   * 老系统下载任务转直连（直连模式下重试/继续的必经转换）：
-   * 系统下载器走系统网络栈，SNI 明文必被阻断，重试必然失败；
+   * 老系统下载任务转直连（遗留记录迁移的必经转换）：
+   * 系统下载器走系统服务网络栈，应用进程外的流量不受应用内网络方案控制，已全面弃用；
    * 换 direct- 前缀 task_id 落库使转换持久化（重启后 fetchSysTask 按 direct- 分支自动补跑），
    * 并尽力清理系统侧旧任务，避免残留幽灵任务被反复发现。
    */
@@ -182,7 +196,6 @@ export class DownloadsViewModel {
     } catch (e) {
       logger.warn(`adopt: sys task remove failed: ${oldId}`);
     }
-    this.taskCache.delete(oldId);
     const newId = `${DIRECT_TASK_PREFIX}${Date.now()}-${Math.floor(Math.random() * 100000)}`;
     record.task_id = newId;
     if (this.context) {
@@ -210,19 +223,6 @@ export class DownloadsViewModel {
     if (!ctx || !record.filePath) return;
     const fileName = record.filePath.split('/').pop() ?? record.filePath;
     downloadNotifier.notifyFinished(ctx, record.task_id, fileName, success);
-  }
-
-  /**
-   * 该 URL 是否需要应用内直连下载：
-   * 图床域名在网络模式下非标准模式时（request.agent 走系统网络栈，SNI 阻断下必死），
-   * 由应用内 fetchBytes 直连链路接管；镜像图床/其他域名仍走系统下载。
-   */
-  private shouldUseDirect(url: string): boolean {
-    const hostMatch = url.match(/^https?:\/\/([^\/]+)/);
-    if (!hostMatch) return false;
-    const host = hostMatch[1];
-    const isPximg = host === 'i.pximg.net' || host === 's.pximg.net';
-    return isPximg && networkModeState.getModeForHost(host) !== NetworkMode.STANDARD;
   }
 
   /** 判断是否选中 */
@@ -297,80 +297,20 @@ export class DownloadsViewModel {
     return filePath ? fileUri.getUriFromPath(filePath) : '';
   }
 
-  /**
-   * 轮询兜底：不依赖 request.agent 的事件回调，每秒通过 request.agent.show 同步一次
-   * 进行中任务的状态/进度。@Computed 会自动把这些 @Trace 变化传导到 UI。
-   * 队列空闲（无进行中任务）时自动停止，新增任务或进入下载管理页时重新拉起。
-   */
-  startLiveSync() {
-    if (this.syncTimer !== null) return;
-    this.syncTimer = setInterval(() => {
-      this.syncOnce();
-    }, 1000);
-    this.syncOnce();
-  }
-
-  stopLiveSync() {
-    if (this.syncTimer !== null) {
-      clearInterval(this.syncTimer);
-      this.syncTimer = null;
-    }
-  }
-
-  private syncOnce() {
-    // 直连任务由自身回调驱动状态，不参与系统任务轮询（request.agent.show 对 direct- 前缀 ID 必然抛错）
-    const active = this.tasks.filter(d =>
-      !this.isDirectTaskId(d.task_id) &&
-      d.status !== request.agent.State.COMPLETED &&
-      d.status !== request.agent.State.FAILED &&
-      d.status !== request.agent.State.STOPPED &&
-      d.status !== request.agent.State.PAUSED
-    );
-    if (active.length === 0) {
-      this.stopLiveSync();
-      return;
-    }
-    active.forEach(async (record) => {
-      try {
-        const info = await request.agent.show(record.task_id);
-        if (info.progress.state === record.status) {
-          // 状态未变化：仅同步下载进度
-          if (record.status === request.agent.State.RUNNING ||
-            record.status === request.agent.State.RETRYING) {
-            if (info.progress.sizes && info.progress.sizes.length > 0) {
-              const total = info.progress.sizes[0];
-              if (total > 0) {
-                record.progress = Math.floor((info.progress.processed / total) * 100);
-              }
-            }
-          }
-          return;
-        }
-        record.status = info.progress.state;
-        if (info.progress.state === request.agent.State.COMPLETED) {
-          await this.onTaskCompleted(record);
-        } else if (info.progress.state === request.agent.State.FAILED ||
-          info.progress.state === request.agent.State.STOPPED) {
-          await this.persistStatus(record.task_id, info.progress.state);
-          this.TryRunNextTask();
-        } else {
-          await this.persistStatus(record.task_id, info.progress.state);
-        }
-      } catch (e) {
-        // 系统任务已不存在：标记失败，避免成为被永远轮询的幽灵任务（与 fetchSysTask 语义一致）
-        record.status = request.agent.State.FAILED;
-        this.persistStatus(record.task_id, request.agent.State.FAILED);
-      }
-    });
-  }
-
-  /** 任务完成的统一入口：事件回调与轮询都会走到这里，completedHandled 防止重复保存 */
+  /** 任务完成的统一入口：完成回调统一走到这里，completedHandled 防止重复保存 */
   private async onTaskCompleted(record: DownloadRecordInfo) {
     record.status = request.agent.State.COMPLETED;
     record.progress = 100;
     if (this.completedHandled.has(record.task_id)) return;
     this.completedHandled.add(record.task_id);
     await this.persistStatus(record.task_id, request.agent.State.COMPLETED);
+    // FANBOX 自动导出开关（设置页「FANBOX 下载自动导出」）：关闭后所有 FANBOX
+    // 下载完成不弹导出弹窗，文件留沙箱由下载列表「保存」按钮手动导出
+    if (this.isFanboxRecord(record) && !appSettings.fanbox_auto_export) {
+      logger.info(`fanbox auto export disabled, skip save chain: ${record.task_id}`);
+      this.TryRunNextTask();
+      return;
+    }
     // 相册保存弹窗会阻塞等待用户操作：转后台串行执行，
     // 避免占住下载并发额度、卡住排队任务的补位调度（保存取消/失败不影响记录状态，文件留在沙箱可手动保存）
     this.saveChain = this.saveChain.then((): Promise<void> => this.saveImageToGallery(record))
@@ -395,30 +335,8 @@ export class DownloadsViewModel {
     let dbRecords = await db.queryAllDesc();
     // 旧版本下载的小说记录无系列归属：从 novel_cache 详情缓存离线回填（下载过的小说必有该缓存）
     await this.backfillLegacySeries(dbRecords);
-    const stateTypes = [
-      request.agent.State.RUNNING,
-      request.agent.State.FAILED,
-      request.agent.State.PAUSED,
-      request.agent.State.COMPLETED,
-      request.agent.State.STOPPED,
-      request.agent.State.RETRYING,
-      request.agent.State.WAITING,
-      request.agent.State.INITIALIZED,
-    ];
 
     try {
-      // 获取系统侧的所有任务 ID
-      const task_ids = (await Promise.all(stateTypes.map(s => request.agent.search({ state: s })))).flat();
-      // 获取系统侧任务详情
-      const sysTasks = await Promise.all(task_ids.map(id => request.agent.show(id).catch(() => null)));
-      // 建立系统任务的映射表 (tid -> TaskInfo)
-      const sysTaskMap = new Map<string, request.agent.TaskInfo>();
-      sysTasks.forEach(task => {
-        if (task) {
-          sysTaskMap.set(task.tid, task);
-        }
-      });
-
       // 在途直连任务沿用原内存对象：下载闭包持有该引用，重建会切断进度/完成状态的响应式更新
       const runningDirect = new Map<string, DownloadRecordInfo>();
       this.tasks.forEach(t => {
@@ -449,32 +367,19 @@ export class DownloadsViewModel {
         record.filePath = rawRecord.filePath;
         record.url = rawRecord.url;
         record.status = rawRecord.status;
-        // progress 数据库里没存，初始化为 0，后续用 sysTask 覆盖
         record.progress = rawRecord.progress || 0;
         record.savedToGallery = rawRecord.savedToGallery ?? false;
         record.work_type = rawRecord.work_type ?? 'illust';
         record.series_id = rawRecord.series_id ?? 0;
         record.series_title = rawRecord.series_title ?? '';
+        record.source_mode = rawRecord.source_mode ?? '';
+        record.fanbox_post_id = rawRecord.fanbox_post_id ?? '';
+        record.fanbox_creator_id = rawRecord.fanbox_creator_id ?? '';
         record.create_time = rawRecord.create_time;
-        // C. 同步系统任务的状态
-        const sysTask = sysTaskMap.get(record.task_id);
-        if (sysTask) {
-          record.status = sysTask.progress.state;
-          if (sysTask.progress.sizes && sysTask.progress.sizes.length > 0) {
-            const total = sysTask.progress.sizes[0];
-            if (total > 0) {
-              record.progress = Math.floor((sysTask.progress.processed / total) * 100);
-            }
-          }
-        } else if (this.isDirectTaskId(record.task_id)) {
-          // 直连任务系统侧本就无对应任务：未完成的重新入队等待调度（重启恢复）
-          if (record.status !== request.agent.State.COMPLETED) {
-            record.status = request.agent.State.INITIALIZED;
-            record.progress = 0;
-          }
-        } else if (record.status !== request.agent.State.COMPLETED) {
-          // 系统任务不存在且未完成，标记为失败
-          record.status = request.agent.State.FAILED;
+        // 直连任务：未完成的重新入队等待调度（重启恢复）
+        if (this.isDirectTaskId(record.task_id) && record.status !== request.agent.State.COMPLETED) {
+          record.status = request.agent.State.INITIALIZED;
+          record.progress = 0;
         }
 
         return record;
@@ -488,15 +393,32 @@ export class DownloadsViewModel {
         }
       });
 
-      // 对未完成的任务重新挂载监听（直连任务跳过，由自身队列调度）
-      this.tasks.forEach(record => {
-        if (!this.isDirectTaskId(record.task_id) &&
-          record.status !== request.agent.State.COMPLETED &&
-          record.status !== request.agent.State.FAILED &&
-          record.status !== request.agent.State.STOPPED) {
-          this.attachSysTask(record.task_id);
+      // 老系统下载任务迁移：未完成的一律转为直连任务重新排队（系统下载通道已全面弃用）
+      for (const record of this.tasks) {
+        if (this.isDirectTaskId(record.task_id) || this.isNovelTaskId(record.task_id)) continue;
+        if (record.task_id.startsWith('ugoiragif-')) continue;
+        if (record.status === request.agent.State.COMPLETED) continue;
+        logger.info(`migrating legacy system task to direct: ${record.task_id} (${record.url})`);
+        await this.adoptSysTaskToDirect(record);
+        record.status = request.agent.State.INITIALIZED;
+        record.progress = 0;
+        await this.persistStatus(record.task_id, request.agent.State.INITIALIZED);
+      }
+
+      // 清理系统侧遗留任务（系统下载通道弃用，防止幽灵任务驻留系统与通知栏）
+      try {
+        const sysIds = await request.agent.search();
+        for (const tid of sysIds) {
+          try {
+            await request.agent.remove(tid);
+          } catch (e) { /* ignore */ }
         }
-      });
+        if (sysIds.length > 0) {
+          logger.info(`cleaned ${sysIds.length} legacy system download tasks`);
+        }
+      } catch (e) {
+        logger.warn(`clean legacy system tasks failed: ${JSON.stringify(e)}`);
+      }
 
       // 恢复等待中的直连任务（TryRunNextTask 内部含并发上限校验）
       await this.TryRunNextTask();
@@ -504,8 +426,6 @@ export class DownloadsViewModel {
     } catch (e) {
       logger.error("fetchSysTask failed", e);
     }
-    // 拉起轮询兜底：this.tasks 的 @Trace 变化会自动经 @Computed 传导到 UI
-    this.startLiveSync();
   }
 
   /** 旧版本小说记录无系列归属：从 novel_cache/{id}.json 详情缓存离线回填（失败静默跳过，不发起网络请求） */
@@ -574,121 +494,132 @@ export class DownloadsViewModel {
       return;
     }
     if (!this.isFileInSandbox(record.filePath)) {
-      toastUtil.showToast({ message: "文件不存在或已保存" });
+      toastUtil.showToast({ message: $r('app.string.fanbox_file_not_found_or_saved') });
       return;
+    }
+    // FANBOX 非媒体附件（zip/psd 等）：相册无对应类型，走文档选择器另存为
+    if (this.isFanboxFileRecord(record) && record.filePath) {
+      const fileName = record.filePath.split('/').pop() ?? '';
+      const dot = fileName.lastIndexOf('.');
+      const ext = dot > 0 ? fileName.substring(dot + 1) : '';
+      if (DownloadsViewModel.mediaPhotoType(ext) === null) {
+        await this.saveFanboxFileToDocuments(record);
+        return;
+      }
     }
     toastUtil.showToast({ message: `正在导出 ${record.title || '未命名作品'}` })
     // 复用保存逻辑，保存成功后它会自动 deleteFile 删除沙箱文件并置位 savedToGallery
     await this.saveImageToGallery(record);
   }
 
-  async pauseTask(id: string) {
-    this.startLiveSync();
-    // 直连任务：标记取消，在途请求结束后丢弃结果
-    if (this.isDirectTaskId(id)) {
-      const record = this.tasks.find(d => d.task_id === id);
-      if (record && record.status === request.agent.State.RUNNING) {
-        this.directCancelled.add(id);
-        record.status = request.agent.State.PAUSED;
-        await this.persistStatus(id, request.agent.State.PAUSED);
-        // 通知栏置为已暂停（在途请求结束后结果丢弃，不会触发完成通知）
-        const pauseCtx = this.notifierContext();
-        if (pauseCtx && record.filePath) {
-          const pauseFile = record.filePath.split('/').pop() ?? record.filePath;
-          downloadNotifier.notifyPaused(pauseCtx, id, pauseFile);
-        }
-        logger.info(`direct task paused: ${id}（在途请求结束后释放并发额度）`);
-      }
+  /**
+   * FANBOX 非媒体附件另存为文档（zip/psd 等，从沙箱文件拷贝，无网络请求）：
+   * 保存成功标记 savedToGallery 并清理沙箱（与相册保存语义一致，按钮随之消失）
+   */
+  private async saveFanboxFileToDocuments(record: DownloadRecordInfo) {
+    const localPath = record.filePath;
+    if (!localPath || !this.isFileInSandbox(localPath)) {
+      toastUtil.showToast({ message: $r('app.string.fanbox_file_not_found_or_saved') });
       return;
     }
-    const task = await this.getSysTask(id);
-    if (task) {
-      await this.attachTask(task);
-      try {
-        await task.pause();
-      } catch (e) {
-        logger.error(`pause task ${id} failed: ${JSON.stringify(e)}`);
-        throw e as Error;
+    const fileName = localPath.split('/').pop() ?? 'fanbox_file';
+    try {
+      const saveOptions = new picker.DocumentSaveOptions();
+      saveOptions.newFileNames = [fileName];
+      const savePicker = new picker.DocumentViewPicker();
+      const uris: Array<string> = await savePicker.save(saveOptions);
+      if (!uris || uris.length === 0) {
+        return; // 用户取消
       }
+      const src = fs.openSync(localPath, fs.OpenMode.READ_ONLY);
+      let dst: fs.File | null = null;
+      try {
+        dst = fs.openSync(uris[0], fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+        fs.copyFile(src.fd, dst.fd);
+      } finally {
+        fs.closeSync(src);
+        if (dst !== null) {
+          fs.closeSync(dst);
+        }
+      }
+      if (this.context) {
+        try {
+          await getDownloadRecordTable(this.context).updateSavedToGallery(record.task_id, true);
+        } catch (e) {
+          logger.warn(`persist savedToGallery failed: ${record.task_id}`, e);
+        }
+      }
+      record.savedToGallery = true;
+      await this.deleteFile(localPath);
+      toastUtil.showToast({ message: $r('app.string.save_success', record.title || fileName) });
+      logger.info(`fanbox file saved to documents: ${fileName}`);
+    } catch (e) {
+      logger.warn(`fanbox file save to documents failed: ${record.task_id}`, e);
+      toastUtil.showToast({ message: `「${record.title || fileName}」保存失败` });
+    }
+  }
+
+  async pauseTask(id: string) {
+    // 直连任务：标记取消，在途请求结束后丢弃结果（非直连记录无在途下载，直接忽略）
+    if (!this.isDirectTaskId(id)) return;
+    const record = this.tasks.find(d => d.task_id === id);
+    if (record && record.status === request.agent.State.RUNNING) {
+      this.directCancelled.add(id);
+      record.status = request.agent.State.PAUSED;
+      await this.persistStatus(id, request.agent.State.PAUSED);
+      // 通知栏置为已暂停（在途请求结束后结果丢弃，不会触发完成通知）
+      const pauseCtx = this.notifierContext();
+      if (pauseCtx && record.filePath) {
+        const pauseFile = record.filePath.split('/').pop() ?? record.filePath;
+        downloadNotifier.notifyPaused(pauseCtx, id, pauseFile);
+      }
+      logger.info(`direct task paused: ${id}（在途请求结束后释放并发额度）`);
     }
   }
 
   // 恢复任务
   async resumeTask(id: string) {
-    this.startLiveSync();
-    // 直连任务：重新入队（无断点续传，恢复即整包重下）
-    if (this.isDirectTaskId(id)) {
-      const record = this.tasks.find(d => d.task_id === id);
-      if (record && record.status === request.agent.State.PAUSED) {
-        // 注意：不可清除 directCancelled——该标志属于仍在收尾的旧运行，
-        // 提前清除会让旧运行「复活」继续下载（实测事故：恢复后 UI 卡排队中，旧运行却跑完并弹保存）
-        record.status = request.agent.State.INITIALIZED;
-        await this.persistStatus(id, request.agent.State.INITIALIZED);
-        if (!this.directRunning.has(id)) {
-          await this.tryRunDirectTask(record);
-        }
-        // 在途请求尚未收尾（directRunning 未释放）：保持 INITIALIZED 排队，
-        // 旧运行 finally 里的 TryRunNextTask 会自动补位重启本任务
+    // 直连任务：重新入队（无断点续传，恢复即整包重下）；非直连记录无在途下载，直接忽略
+    if (!this.isDirectTaskId(id)) return;
+    const record = this.tasks.find(d => d.task_id === id);
+    if (record && record.status === request.agent.State.PAUSED) {
+      // 注意：不可清除 directCancelled——该标志属于仍在收尾的旧运行，
+      // 提前清除会让旧运行「复活」继续下载（实测事故：恢复后 UI 卡排队中，旧运行却跑完并弹保存）
+      record.status = request.agent.State.INITIALIZED;
+      await this.persistStatus(id, request.agent.State.INITIALIZED);
+      if (!this.directRunning.has(id)) {
+        await this.tryRunDirectTask(record);
       }
-      return;
-    }
-    // 直连模式下的老系统任务（已暂停）：转直连后重新入队（系统通道必被 SNI 阻断）
-    const resumeRecord = this.tasks.find(d => d.task_id === id);
-    if (resumeRecord && resumeRecord.status === request.agent.State.PAUSED && this.shouldRouteDirect(resumeRecord)) {
-      await this.adoptSysTaskToDirect(resumeRecord);
-      resumeRecord.status = request.agent.State.INITIALIZED;
-      await this.persistStatus(resumeRecord.task_id, request.agent.State.INITIALIZED);
-      if (!this.directRunning.has(resumeRecord.task_id)) {
-        await this.tryRunDirectTask(resumeRecord);
-      }
-      return;
-    }
-    const task = await this.getSysTask(id);
-    if (task) {
-      await this.attachTask(task);
-      this.TryRunTask(task, true);
+      // 在途请求尚未收尾（directRunning 未释放）：保持 INITIALIZED 排队，
+      // 旧运行 finally 里的 TryRunNextTask 会自动补位重启本任务
     }
   }
 
   // 重启任务
   async restartTask(id: string) {
     if (!this.context) return;
-    this.startLiveSync();
     const record = this.tasks.find(d => d.task_id === id);
     if (!record) {
       toastUtil.showToast({ message: `未查询到下载记录` })
       return;
     }
+    // 小说/动图 GIF 等非图片下载记录不支持重试（正文/帧缓存不走下载器）
+    if (this.isNovelRecord(record) || record.url.startsWith('ugoira://')) {
+      toastUtil.showToast({ message: `该记录不支持重试，请重新下载` })
+      return;
+    }
     toastUtil.showToast({ message: `开始重试「${record.title}」任务` })
-    // 直连任务：清掉旧文件重新整包下载
-    if (this.isDirectTaskId(id)) {
-      if (this.directRunning.has(id)) return; // 在途任务不可重启
-      this.directCancelled.delete(id);
-      await this.deleteFile(record.filePath);
-      record.status = request.agent.State.INITIALIZED;
-      record.progress = 0;
-      await this.persistStatus(id, request.agent.State.INITIALIZED);
-      await this.tryRunDirectTask(record);
-      return;
-    }
-    // 直连模式下的老系统任务（失败重试）：转直连重新整包下载（系统通道必被 SNI 阻断，重试必败）
-    if (this.shouldRouteDirect(record)) {
+    // 老系统下载任务：先转为直连（系统下载通道已弃用）
+    if (!this.isDirectTaskId(id)) {
       await this.adoptSysTaskToDirect(record);
-      this.directCancelled.delete(record.task_id);
-      await this.deleteFile(record.filePath);
-      record.status = request.agent.State.INITIALIZED;
-      record.progress = 0;
-      await this.persistStatus(record.task_id, request.agent.State.INITIALIZED);
-      await this.tryRunDirectTask(record);
-      return;
     }
-    const task = await this.getSysTask(id);
-    if (task) {
-      await this.attachTask(task);
-      this.TryRunTask(task);
-    } else {
-      await this.recreateLostTask(record);
-    }
+    if (this.directRunning.has(record.task_id)) return; // 在途任务不可重启
+    this.directCancelled.delete(record.task_id);
+    await this.deleteFile(record.filePath);
+    record.status = request.agent.State.INITIALIZED;
+    record.progress = 0;
+    await this.persistStatus(record.task_id, request.agent.State.INITIALIZED);
+    await this.tryRunDirectTask(record);
   }
 
   async deleteOneTask(task: DownloadRecordInfo) {
@@ -696,7 +627,6 @@ export class DownloadsViewModel {
   }
 
   async pauseAllTask() {
-    this.startLiveSync();
     // 直连任务逐个暂停
     const directRunningIds = this.tasks
       .filter(d => this.isDirectTaskId(d.task_id) && d.status === request.agent.State.RUNNING)
@@ -704,50 +634,15 @@ export class DownloadsViewModel {
     for (let id of directRunningIds) {
       await this.pauseTask(id);
     }
-    let task_ids: string[] = [];
-    try {
-      task_ids = await request.agent.search({ state: request.agent.State.RUNNING });
-    } catch (e) {
-      logger.error(`pauseAllTask: search running tasks failed: ${JSON.stringify(e)}`);
-      throw e as Error;
-    }
-    for (let id of task_ids) {
-      const task = await this.getSysTask(id);
-      if (task) {
-        this.attachTask(task);
-        try {
-          await task.pause();
-        } catch (e) {
-          logger.error(`pauseAllTask: 单个任务暂停异常 task_id: ${id}, err: ${JSON.stringify(e)}`);
-        }
-      }
-    }
   }
 
   async resumeAllTask() {
-    this.startLiveSync();
     // 直连任务逐个恢复
     const pausedDirect = this.tasks
       .filter(d => this.isDirectTaskId(d.task_id) && d.status === request.agent.State.PAUSED)
       .map(d => d.task_id);
     for (let id of pausedDirect) {
       await this.resumeTask(id);
-    }
-    let task_ids: string[] = [];
-    try {
-      task_ids = await request.agent.search({ state: request.agent.State.PAUSED });
-    } catch (e) {
-      logger.error(`resumeAllTask: search paused tasks failed: ${JSON.stringify(e)}`);
-      throw e as Error;
-    }
-    for (let id of task_ids) {
-      // 复用单个恢复方法：直连模式下的老系统任务会在其中转为直连任务
-      try {
-        await this.resumeTask(id);
-        await new Promise<void>(res => setTimeout(res, 100));
-      } catch (e) {
-        logger.error(`resumeAllTask: 单个任务恢复异常 task_id: ${id}, err: ${JSON.stringify(e)}`);
-      }
     }
   }
 
@@ -785,11 +680,6 @@ export class DownloadsViewModel {
     const ids = completedTasks.map(task => task.task_id);
     // 调用底层删除
     await this.batchDeleteTasksByIds(ids);
-  }
-
-  async attachSysTask(id: string) {
-    const task = await this.getSysTask(id);
-    if (task) this.attachTask(task);
   }
 
   /**
@@ -835,6 +725,7 @@ export class DownloadsViewModel {
       record.status = request.agent.State.COMPLETED;
       record.progress = 100;
       record.create_time = Date.now();
+      record.source_mode = appSettings.novel_mode ? 'novel' : '';
       await getDownloadRecordTable(this.context).insert(record);
       this.tasks.unshift(record);
       this.completedHandled.add(record.task_id);
@@ -920,6 +811,7 @@ export class DownloadsViewModel {
     record.status = request.agent.State.COMPLETED;
     record.progress = 100;
     record.work_type = 'novel';
+    record.source_mode = 'novel';
     // 系列归属（同系列小说在下载管理中折叠展示）
     record.series_id = novelInfo.series?.id ?? 0;
     record.series_title = novelInfo.series?.title ?? '';
@@ -1419,6 +1311,10 @@ export class DownloadsViewModel {
       if (this.isNovelCoverRecord(record)) {
         return false;
       }
+      // FANBOX 图片记录 illust_id 恒为 0，不参与插画查重
+      if (this.isFanboxRecord(record)) {
+        return false;
+      }
       // 情况 A: 完全匹配 (page 一致)
       if (record.page === pageIndex) {
         return true;
@@ -1445,10 +1341,12 @@ export class DownloadsViewModel {
           alignment: DialogAlignment.Center,
           primaryButton: {
             value: '重新下载',
+            fontColor: PixState.currentThemeColor,
             action: () => resolve(true)
           },
           secondaryButton: {
             value: '取消',
+            fontColor: PixState.currentThemeColor,
             action: () => resolve(false)
           }
         });
@@ -1490,6 +1388,8 @@ export class DownloadsViewModel {
       if (this.isNovelRecord(record)) continue;
       // 小说封面记录 illust_id 存 novel_id，不算作插画已下载页（防撞号误跳页）
       if (this.isNovelCoverRecord(record)) continue;
+      // FANBOX 图片记录 illust_id 恒为 0，不算作插画已下载页
+      if (this.isFanboxRecord(record)) continue;
       if (record.page === null || record.page === undefined) {
         existingPages.add(-1);
       } else {
@@ -1559,142 +1459,25 @@ export class DownloadsViewModel {
     return result;
   }
 
-  private async getSysTask(id: string | undefined): Promise<request.agent.Task | undefined> {
-    if (!id || !this.context) return undefined;
-    const cached = this.taskCache.get(id);
-    if (cached) return cached;
-    try {
-      const task = await request.agent.getTask(this.context, id);
-      // 缓存代理对象，同时避免事件回调随临时代理被回收而丢失
-      this.taskCache.set(id, task);
-      return task;
-    } catch (e) {
-      return undefined;
-    }
-  }
-
-  // 丢失任务重建
-  private async recreateLostTask(record: DownloadRecordInfo) {
-    if (!record.url || !this.context) {
-      record.status = request.agent.State.FAILED;
-      return;
-    }
-    logger.info(`restartTask: 系统任务丢失, 使用链接重建: ${record.url}`);
-
-    try {
-      const db = getDownloadRecordTable(this.context);
-      const fileName = record.filePath ? record.filePath.substring(record.filePath.lastIndexOf('/') + 1) : `pixiv_${Date.now()}`;
-      const filePath = record.filePath || `${this.downloadDir}/${fileName}`;
-
-      const newTask = await request.agent.create(this.context, this.getTaskConfig(record.url, fileName, filePath));
-
-      record.task_id = newTask.tid;
-      record.status = request.agent.State.INITIALIZED;
-      record.progress = 0;
-      await db.update(record);
-
-      await this.attachTask(newTask);
-      await this.TryRunTask(newTask);
-    } catch (e) {
-      logger.error(`restartTask: 重建失败. ${JSON.stringify(e)}`);
-      record.status = request.agent.State.FAILED;
-    }
-  }
-
-  private async attachTask(task: request.agent.Task) {
-    if (!this.context) return;
-    this.taskCache.set(task.tid, task);
-
-    try {
-      this.unAttackTask(task);
-
-      task.on('progress', (progress) => {
-        const target = this.tasks.find(d => d.task_id === task.tid);
-        if (target && progress.sizes && progress.sizes.length > 0) {
-          const total = progress.sizes[0];
-          if (total > 0) target.progress = Math.floor((progress.processed / total) * 100);
-        }
-      });
-
-      task.on('completed', async () => {
-        const target = this.tasks.find(d => d.task_id === task.tid);
-        if (target) await this.onTaskCompleted(target);
-        this.TryRunNextTask();
-      });
-
-      task.on('pause', () => {
-        const target = this.tasks.find(d => d.task_id === task.tid);
-        if (target) target.status = request.agent.State.PAUSED;
-        this.persistStatus(task.tid, request.agent.State.PAUSED);
-        this.TryRunNextTask();
-      });
-
-      task.on('resume', () => {
-        const target = this.tasks.find(d => d.task_id === task.tid);
-        if (target) target.status = request.agent.State.RUNNING;
-        this.persistStatus(task.tid, request.agent.State.RUNNING);
-      });
-
-      task.on('failed', async () => {
-        const target = this.tasks.find(d => d.task_id === task.tid);
-        if (target) target.status = request.agent.State.FAILED;
-        await this.persistStatus(task.tid, request.agent.State.FAILED);
-        this.TryRunNextTask();
-      });
-
-      task.on('remove', () => {
-        this.taskCache.delete(task.tid);
-        this.tasks = this.tasks.filter(d => d.task_id !== task.tid);
-        this.TryRunNextTask();
-      });
-    } catch (e) {
-      // 事件注册失败（如任务模式限制），状态同步由 startLiveSync 轮询兜底
-      logger.warn(`attachTask: 注册事件监听失败, tid: ${task.tid}`, e);
-    }
-  }
-
+  /** 补位调度：把排队中（INITIALIZED）的直连任务按并发额度拉起（额度满时留在队列等下一轮） */
   private async TryRunNextTask() {
-    // 直连任务优先补位（tryRunDirectTask 内部含并发上限校验，满了自然跳过）
     const waitingDirect = this.tasks.filter(d =>
       this.isDirectTaskId(d.task_id) && d.status === request.agent.State.INITIALIZED);
     for (const record of waitingDirect) {
       await this.tryRunDirectTask(record);
     }
-    let waiting: string[] = [];
-    try {
-      waiting = await request.agent.search({ state: request.agent.State.INITIALIZED });
-    } catch (e) {
-      logger.error(`TryRunNextTask: search waiting tasks failed: ${JSON.stringify(e)}`);
-      return;
-    }
-    if (waiting.length === 0) return;
-    const sysTask = await this.getSysTask(waiting.pop());
-    if (sysTask) {
-      await this.attachTask(sysTask);
-      await this.TryRunTask(sysTask);
-    }
   }
 
-  private async TryRunTask(task: request.agent.Task, resume: boolean = false) {
-    try {
-      const running = await request.agent.search({ state: request.agent.State.RUNNING });
-      if (running.length < Number(appSettings.max_download_count)) {
-        resume ? await task.resume() : await task.start();
-        // request.agent 没有 start 事件，启动成功后需手动同步记录状态，@Computed 会自动刷新列表
-        const target = this.tasks.find(d => d.task_id === task.tid);
-        if (target) target.status = request.agent.State.RUNNING;
-        return true;
-      }
-      return false;
-    } catch (e) {
-      logger.error(`TryRunTask: task ${task.tid} start failed: ${JSON.stringify(e)}`);
-      return false;
+  /** 按扩展名判断媒体类型：图片/视频返回相册 PhotoType，其余（zip/psd/pdf 等）返回 null */
+  private static mediaPhotoType(ext: string): photoAccessHelper.PhotoType | null {
+    const e = ext.toLowerCase();
+    if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'heic'].indexOf(e) >= 0) {
+      return photoAccessHelper.PhotoType.IMAGE;
     }
-  }
-
-  private unAttackTask(task: request.agent.Task) {
-    task.off('progress'); task.off('completed'); task.off('failed');
-    task.off('pause'); task.off('resume'); task.off('remove');
+    if (['mp4', 'mov', 'm4v', '3gp', 'webm', 'mkv'].indexOf(e) >= 0) {
+      return photoAccessHelper.PhotoType.VIDEO;
+    }
+    return null;
   }
 
   /** 将沙箱文件保存到系统相册 */
@@ -1716,6 +1499,18 @@ export class DownloadsViewModel {
       let safeTitle = dotIndex > 0 ? fileName.substring(0, dotIndex) : fileName;
       const extension = dotIndex > 0 ? fileName.substring(dotIndex + 1) : 'jpg';
       logger.info(`[SaveDebug] 文件名: ${fileName}, 标题: ${safeTitle}, 后缀: ${extension}`);
+      // FANBOX 附件：按扩展名分流相册类型（mp4 入视频相册）；
+      // 非媒体类型（zip/psd 等）相册无对应类型，改走文档选择器另存（沙箱拷贝）
+      let galleryPhotoType = photoAccessHelper.PhotoType.IMAGE;
+      if (this.isFanboxFileRecord(record)) {
+        const mediaType = DownloadsViewModel.mediaPhotoType(extension);
+        if (mediaType === null) {
+          logger.info(`fanbox file is not media type (${extension}), save via document picker: ${record.task_id}`);
+          await this.saveFanboxFileToDocuments(record);
+          return;
+        }
+        galleryPhotoType = mediaType;
+      }
       // 系统媒体库 CheckTitleCompatible 黑名单字符：. \ / : * ? " ' ` < > | { } [ ]，命中会导致保存弹窗静默自毁（Promise 永不结算）
       safeTitle = safeTitle.replace(/[.\\/:*?"'`<>|{}[\]]/g, '_');
       // 生成 URI
@@ -1725,7 +1520,7 @@ export class DownloadsViewModel {
       logger.info(`[SaveDebug] 准备调起 showAssetsCreationDialog...`);
       let desFileUris = await phAccessHelper.showAssetsCreationDialog(
         [srcUri],
-        [{ title: safeTitle, fileNameExtension: extension, photoType: photoAccessHelper.PhotoType.IMAGE, subtype: photoAccessHelper.PhotoSubtype.DEFAULT }]
+        [{ title: safeTitle, fileNameExtension: extension, photoType: galleryPhotoType, subtype: photoAccessHelper.PhotoSubtype.DEFAULT }]
       );
       logger.info(`[SaveDebug] 弹窗返回结果: ${JSON.stringify(desFileUris)}`);
       // 拷贝逻辑
@@ -1767,11 +1562,11 @@ export class DownloadsViewModel {
     if (this.isDirectTaskId(task.task_id) && this.directRunning.has(task.task_id)) {
       this.directCancelled.add(task.task_id);
     }
-    // 直连任务：撤销通知栏通知（系统任务的通知由 request.agent 自行管理）
+    // 直连任务：撤销通知栏通知
     if (this.isDirectTaskId(task.task_id)) {
       await downloadNotifier.cancel(task.task_id);
     }
-    this.taskCache.delete(task.task_id);
+    // 遗留系统任务清理（direct-/novel- 等应用内 ID 必然抛错，静默忽略）
     try { await request.agent.remove(task.task_id); } catch (e) { /* ignore */ }
     // 小说正文缓存与离线阅读共用（novel_cache），仅删记录不删文件；
     // 本书资产目录（{id}.assets 插图/表情/封面字节）随记录释放
@@ -1832,29 +1627,15 @@ export class DownloadsViewModel {
     }
   }
 
-  /** 提取公共的下载任务配置 */
-  private getTaskConfig(url: string, fileName: string, filePath: string): request.agent.Config {
-    return {
-      action: request.agent.Action.DOWNLOAD,
-      url: url,
-      title: fileName,
-      saveas: filePath,
-      headers: this.PIXIV_HEADERS,
-      retry: true,
-      gauge: true,
-      mode: request.agent.Mode.BACKGROUND,
-      overwrite: true,
-    };
-  }
-
   /**
    * 执行实际的下载任务创建逻辑
-   * 混合路由：直连域名（网络模式非标准）走应用内下载，其余走 request.agent 系统下载
+   * 统一走应用内直连下载器（DirectHttp 按网络模式自动路由会话：
+   * ECH/COMPAT+pximg 走 SNI-less 直连，PROXY 走代理会话，标准模式/镜像图床走系统网络会话）
    */
   private async _createDownloadTask(context: common.Context, illustInfo: PixivIllust, rawUrl: string, pageIndex: number, silent: boolean = false, workType: string = 'illust') {
     if (!this.downloadDir) await this.initDownLoad(context);
     const db = getDownloadRecordTable(context);
-    // 配置了自定义图床源时改写 URL（request.agent 走系统网络，镜像图床不受 SNI 阻断影响）
+    // 配置了自定义图床源时改写 URL
     const url = appSettings.picture_source === DEFAULT_IMAGE_HOST
       ? rawUrl : ImageUtils.rewriteImageUrl(rawUrl, appSettings.picture_source);
     const fileName = this._generateSafeFileName(illustInfo, url);
@@ -1863,46 +1644,14 @@ export class DownloadsViewModel {
     this.ensureParentDir(filePath);
 
     try {
-      if (this.shouldUseDirect(url)) {
-        await this._createDirectTask(db, illustInfo, url, pageIndex, filePath, silent, workType);
-        return;
-      }
-
-      let task = await request.agent.create(context, this.getTaskConfig(url, fileName, filePath));
-
-      const record = new DownloadRecordInfo();
-      record.task_id = task.tid;
-      record.illust_id = illustInfo.id;
-      record.work_type = workType;
-      record.page = pageIndex; // 保存分P索引到数据库，下次启动才能正确查重
-      record.title = illustInfo.title;
-      record.artistName = illustInfo.user?.name;
-      record.artist_avatar = illustInfo.user?.profile_image_urls?.medium;
-      record.thumbnail = illustInfo.image_urls?.medium || illustInfo.image_urls?.large;
-      record.filePath = filePath;
-      record.url = url;
-      record.status = request.agent.State.INITIALIZED;
-      record.create_time = Date.now();
-
-      await db.insert(record);
-
-      // 插入到内存列表头部，@Trace 数组变化会自动传导给 @Computed displayList
-      this.tasks.unshift(record);
-      if (!silent) {
-        toastUtil.showToast({ message: $r('app.string.download_now', illustInfo.title) });
-      }
-
-      await this.attachTask(task);
-      await this.TryRunTask(task);
-      // 拉起轮询兜底，确保事件回调异常时状态依然能及时同步
-      this.startLiveSync();
+      await this._createDirectTask(db, illustInfo, url, pageIndex, filePath, silent, workType);
     } catch (e) {
       logger.error("Add Task Error", e);
     }
   }
 
   /**
-   * 创建应用内直连下载任务（request.agent 无法注入 SNI-less/ECH 参数，直连域名由应用接管）
+   * 创建应用内直连下载任务
    * 复用同一套 DownloadRecordInfo 记录与状态枚举，UI/数据库无感知
    */
   private async _createDirectTask(
@@ -1918,6 +1667,7 @@ export class DownloadsViewModel {
     record.task_id = `${DIRECT_TASK_PREFIX}${Date.now()}-${Math.floor(Math.random() * 100000)}`;
     record.illust_id = illustInfo.id;
     record.work_type = workType;
+    record.source_mode = appSettings.novel_mode ? 'novel' : '';
     record.page = pageIndex;
     record.title = illustInfo.title;
     record.artistName = illustInfo.user?.name;
@@ -1937,7 +1687,149 @@ export class DownloadsViewModel {
     logger.info(`direct download task created: ${record.task_id} -> ${url}`);
 
     await this.tryRunDirectTask(record);
-    this.startLiveSync();
+  }
+
+  /**
+   * 重复下载确认弹窗：确认后删除旧记录（含在途取消/沙箱清理），返回是否继续重新下载
+   * FANBOX 图片/附件任务共用（无 illust_id，URL 即唯一键）
+   */
+  private async confirmAndRemoveDuplicate(existing: DownloadRecordInfo): Promise<boolean> {
+    const statusMsg = existing.status === request.agent.State.COMPLETED
+      ? '该内容已下载过'
+      : '该内容已在下载列表中';
+    const shouldContinue = await new Promise<boolean>((resolve) => {
+      toastUtil.showAlertDialog({
+        title: '重复提示',
+        message: `${statusMsg}：「${existing.title || '未命名'}」，是否重新下载？`,
+        alignment: DialogAlignment.Center,
+        primaryButton: {
+          value: '重新下载',
+          fontColor: PixState.currentThemeColor,
+          action: () => resolve(true)
+        },
+        secondaryButton: {
+          value: '取消',
+          fontColor: PixState.currentThemeColor,
+          action: () => resolve(false)
+        }
+      });
+    });
+    if (!shouldContinue) return false;
+
+    try {
+      await request.agent.remove(existing.task_id);
+    } catch (e) { /* 忽略任务不存在（含 direct- 前缀的应用内任务） */ }
+    // 在途直连任务同步标记取消，防止完成后写入已删除的记录
+    if (this.isDirectTaskId(existing.task_id) && this.directRunning.has(existing.task_id)) {
+      this.directCancelled.add(existing.task_id);
+    }
+    await this.deleteFile(existing.filePath);
+    if (existing.id && this.context !== null) {
+      await getDownloadRecordTable(this.context).deleteByID(existing.id);
+    }
+    this.tasks = this.tasks.filter(t => t.task_id !== existing.task_id);
+    return true;
+  }
+
+  /**
+   * 添加 FANBOX 图片下载任务（FANBOX 模式大图查看器触发，FANBOX 仅图片可下载）
+   * 按 URL 查重；referer 走 fanbox.cc（runDirectDownload 按记录 work_type 路由）
+   * postId/creatorId 记录图片来源，供下载列表跳转投稿/创作者详情
+   */
+  async addFanboxImageTask(context: common.Context, url: string, title: string, creatorName: string,
+    postId: string = '', creatorId: string = '') {
+    if (!this.context) this.context = context;
+    if (!this.downloadDir) await this.initDownLoad(context);
+
+    // 按 URL 查重（FANBOX 图片无 illust_id，URL 即唯一键）
+    const existing = this.tasks.find(t => this.isFanboxRecord(t) && t.url === url);
+    if (existing && !(await this.confirmAndRemoveDuplicate(existing))) return;
+
+    const record = new DownloadRecordInfo();
+    record.task_id = `${DIRECT_TASK_PREFIX}${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+    record.illust_id = 0;
+    record.page = 0;
+    record.work_type = 'fanbox';
+    record.title = title.length > 0 ? title : (creatorName.length > 0 ? creatorName
+      : toastUtil.getResourceString($r('app.string.fanbox_image')));
+    record.artistName = creatorName;
+    record.thumbnail = url;
+    record.filePath = `${this.downloadDir}/${this.generateFanboxFileName(url, title)}`;
+    record.url = url;
+    record.fanbox_post_id = postId;
+    record.fanbox_creator_id = creatorId;
+    record.status = request.agent.State.INITIALIZED;
+    record.progress = 0;
+    record.create_time = Date.now();
+
+    await getDownloadRecordTable(this.context).insert(record);
+    this.tasks.unshift(record);
+    toastUtil.showToast({ message: $r('app.string.download_now', record.title) });
+    logger.info(`fanbox image download task created: ${record.task_id} -> ${url}`);
+
+    await this.tryRunDirectTask(record);
+  }
+
+  /**
+   * 添加 FANBOX 附件文件下载任务（投稿正文 file 块触发，进下载管理带进度）：
+   * 按 URL 查重；媒体类型（图/视频）完成后弹相册保存，
+   * 其余类型（zip/psd 等）留在沙箱由下载列表「保存」按钮走文档选择器
+   */
+  async addFanboxFileTask(context: common.Context, url: string, fileName: string, title: string,
+    creatorName: string, postId: string = '', creatorId: string = '') {
+    if (!this.context) this.context = context;
+    if (!this.downloadDir) await this.initDownLoad(context);
+
+    // 按 URL 查重（附件无 illust_id，URL 即唯一键）
+    const existing = this.tasks.find(t => this.isFanboxRecord(t) && t.url === url);
+    if (existing && !(await this.confirmAndRemoveDuplicate(existing))) return;
+
+    const record = new DownloadRecordInfo();
+    record.task_id = `${DIRECT_TASK_PREFIX}${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+    record.illust_id = 0;
+    record.page = 0;
+    record.work_type = 'fanbox_file';
+    record.title = fileName.length > 0 ? fileName : (title.length > 0 ? title : creatorName);
+    record.artistName = creatorName;
+    record.thumbnail = '';
+    record.filePath = `${this.downloadDir}/${this.generateFanboxAttachmentFileName(fileName, url)}`;
+    record.url = url;
+    record.fanbox_post_id = postId;
+    record.fanbox_creator_id = creatorId;
+    record.status = request.agent.State.INITIALIZED;
+    record.progress = 0;
+    record.create_time = Date.now();
+
+    await getDownloadRecordTable(this.context).insert(record);
+    this.tasks.unshift(record);
+    toastUtil.showToast({ message: $r('app.string.download_now', record.title) });
+    logger.info(`fanbox file download task created: ${record.task_id} -> ${url}`);
+
+    await this.tryRunDirectTask(record);
+  }
+
+  /** FANBOX 图片文件名：标题 + 时间戳防撞（URL 尾段多为无意义哈希） */
+  private generateFanboxFileName(url: string, title: string): string {
+    const rawName = url.substring(url.lastIndexOf('/') + 1).split('?')[0];
+    const dot = rawName.lastIndexOf('.');
+    let ext = dot > 0 ? rawName.substring(dot + 1).toLowerCase() : 'jpg';
+    if (!/^[a-z0-9]{2,5}$/.test(ext)) {
+      ext = 'jpg';
+    }
+    const safeTitle = DownloadsViewModel.sanitizeSegment(title || 'fanbox');
+    return `${safeTitle}_${Date.now()}.${ext}`;
+  }
+
+  /** FANBOX 附件文件名：优先附件原始文件名（URL 尾段多为无意义哈希），时间戳防撞，后缀非法兜底 bin */
+  private generateFanboxAttachmentFileName(fileName: string, url: string): string {
+    const rawName = fileName.length > 0 ? fileName : url.substring(url.lastIndexOf('/') + 1).split('?')[0];
+    const dot = rawName.lastIndexOf('.');
+    const base = DownloadsViewModel.sanitizeSegment(dot > 0 ? rawName.substring(0, dot) : rawName);
+    let ext = dot > 0 ? rawName.substring(dot + 1).toLowerCase() : 'bin';
+    if (!/^[a-z0-9]{2,5}$/.test(ext)) {
+      ext = 'bin';
+    }
+    return `${base.length > 0 ? base : 'fanbox_file'}_${Date.now()}.${ext}`;
   }
 
   /**
@@ -1947,10 +1839,7 @@ export class DownloadsViewModel {
   private async tryRunDirectTask(record: DownloadRecordInfo): Promise<boolean> {
     if (this.directRunning.has(record.task_id)) return false;
     if (!record.url || !record.filePath) return false;
-    const sysRunning = await request.agent
-      .search({ state: request.agent.State.RUNNING })
-      .catch((): string[] => []);
-    if (this.directRunning.size + sysRunning.length >= Number(appSettings.max_download_count)) {
+    if (this.directRunning.size >= Number(appSettings.max_download_count)) {
       return false;
     }
     this.directRunning.add(record.task_id);
@@ -1973,7 +1862,8 @@ export class DownloadsViewModel {
    */
   private async runDirectDownload(record: DownloadRecordInfo) {
     const taskId = record.task_id;
-    const downloadReferer = 'https://www.pixiv.net/';
+    // FANBOX 图床必须带 fanbox.cc referer（无 referer 403），pixiv 图床同理
+    const downloadReferer = this.isFanboxRecord(record) ? 'https://www.fanbox.cc' : 'https://www.pixiv.net/';
     try {
       // 1. 探测总大小（Content-Range: bytes 0-0/TOTAL）
       let totalSize = -1;

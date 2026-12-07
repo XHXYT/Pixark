@@ -9,7 +9,7 @@
  * 受限帖（未赞助）服务端整块给 null，调用方按付费墙处理，不算解析失败。
  */
 
-import { FanboxApiPostBodyRaw, FanboxApiBlockRaw } from './FanboxModels';
+import { FanboxApiPostBodyRaw, FanboxApiBlockRaw, FanboxApiEmbedRaw, FanboxApiUrlEmbedRaw } from './FanboxModels';
 
 /** 段落种类 */
 export enum FanboxSegmentKind {
@@ -32,6 +32,10 @@ export class FanboxBodySegment {
   fileName: string = '';
   fileSize: number = 0;
   fileUrl: string = '';
+  /** Embed/File 卡片的跳转/下载目标 */
+  linkUrl: string = '';
+  /** url_embed 卡片缩略图 */
+  thumbnailUrl: string = '';
 }
 
 /** 把 post.info 的 type + body 解析为渲染段落序列；body 缺失/受限返回空数组 */
@@ -61,7 +65,7 @@ export function parseFanboxBody(type: string, body: FanboxApiPostBodyRaw | undef
     const files = body.files ?? [];
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
-      pushFile(segments, f.name ?? '', f.size ?? 0, f.url ?? '');
+      pushFile(segments, withExtension(f.name ?? '', f.extension ?? ''), f.size ?? 0, f.url ?? '');
     }
     return segments;
   }
@@ -71,7 +75,12 @@ export function parseFanboxBody(type: string, body: FanboxApiPostBodyRaw | undef
   }
   if (type === 'video') {
     pushText(segments, FanboxSegmentKind.Paragraph, body.text ?? '');
-    pushText(segments, FanboxSegmentKind.Embed, '视频投稿（暂不支持播放）');
+    const videoId = body.videoId ?? '';
+    if (videoId.length > 0) {
+      pushLinkCard(segments, '视频投稿（YouTube）', `https://www.youtube.com/watch?v=${videoId}`, '');
+    } else {
+      pushText(segments, FanboxSegmentKind.Embed, '视频投稿（暂不支持播放）');
+    }
     return segments;
   }
   if (type === 'entry') {
@@ -103,21 +112,21 @@ function appendBlock(segments: FanboxBodySegment[], block: FanboxApiBlockRaw,
   if (kind === 'file') {
     const f = body.fileMap?.[block.fileId ?? ''];
     if (f) {
-      pushFile(segments, f.name ?? '', f.size ?? 0, f.url ?? '');
+      pushFile(segments, withExtension(f.name ?? '', f.extension ?? ''), f.size ?? 0, f.url ?? '');
     }
     return;
   }
   if (kind === 'embed') {
     const embed = body.embedMap?.[block.embedId ?? ''];
     if (embed) {
-      pushText(segments, FanboxSegmentKind.Embed, `站外嵌入（${embed.serviceProvider ?? '外部内容'}，暂不支持显示）`);
+      pushServiceEmbedCard(segments, embed);
     }
     return;
   }
   if (kind === 'url_embed') {
     const urlEmbed = body.urlEmbedMap?.[block.urlEmbedId ?? ''];
     if (urlEmbed) {
-      pushText(segments, FanboxSegmentKind.Embed, `嵌入链接：${urlEmbed.url ?? '（无法解析）'}`);
+      pushUrlEmbedCard(segments, urlEmbed);
     }
   }
 }
@@ -146,6 +155,17 @@ function pushImage(segments: FanboxBodySegment[], url: string, width: number, he
   segments.push(segment);
 }
 
+/** 附件名兜底：无扩展名（或缺失文件名）时用 extension 补齐 */
+function withExtension(name: string, ext: string): string {
+  if (name.length === 0) {
+    return ext.length > 0 ? `file.${ext}` : 'file';
+  }
+  if (ext.length > 0 && !name.toLowerCase().endsWith(`.${ext.toLowerCase()}`)) {
+    return `${name}.${ext}`;
+  }
+  return name;
+}
+
 function pushFile(segments: FanboxBodySegment[], name: string, size: number, url: string): void {
   if (url.length === 0 && name.length === 0) {
     return;
@@ -156,6 +176,73 @@ function pushFile(segments: FanboxBodySegment[], name: string, size: number, url
   segment.fileSize = size;
   segment.fileUrl = url;
   segment.key = `file-${segments.length}`;
+  segments.push(segment);
+}
+
+/** serviceProvider 嵌入（youtube/twitter）→ 外链卡片 */
+function pushServiceEmbedCard(segments: FanboxBodySegment[], embed: FanboxApiEmbedRaw): void {
+  const provider = embed.serviceProvider ?? '';
+  const link = serviceProviderUrl(provider, embed.contentId ?? '');
+  let label = '站外嵌入';
+  if (provider === 'youtube') {
+    label = 'YouTube 视频';
+  } else if (provider === 'twitter') {
+    label = 'X（Twitter）帖子';
+  }
+  pushLinkCard(segments, link.length > 0 ? `${label}（点击打开）` : `${label}（${provider}，暂不支持显示）`,
+    link, '');
+}
+
+/** url_embed（外链卡片）→ 缩略图 + 标题 + 跳转 */
+function pushUrlEmbedCard(segments: FanboxBodySegment[], urlEmbed: FanboxApiUrlEmbedRaw): void {
+  const link = resolveUrlEmbedLink(urlEmbed);
+  const title = urlEmbed.title ?? '';
+  const host = urlEmbed.host ?? '';
+  const text = title.length > 0 ? title : (host.length > 0 ? host : (link.length > 0 ? link : '嵌入链接'));
+  pushLinkCard(segments, text, link, urlEmbed.thumbnailUrl ?? '');
+}
+
+/** url_embed 跳转目标：直链优先，html 内 YouTube embed 提取次之 */
+function resolveUrlEmbedLink(urlEmbed: FanboxApiUrlEmbedRaw): string {
+  const url = urlEmbed.url ?? '';
+  if (url.length > 0) {
+    return url;
+  }
+  const html = urlEmbed.html ?? '';
+  if (html.length > 0) {
+    const match = /youtube\.com\/embed\/([\w-]{6,})/.exec(html);
+    if (match !== null) {
+      return `https://www.youtube.com/watch?v=${match[1]}`;
+    }
+  }
+  return '';
+}
+
+/** serviceProvider + contentId → 外链（无法构造返回空） */
+function serviceProviderUrl(provider: string, contentId: string): string {
+  if (contentId.length === 0) {
+    return '';
+  }
+  if (provider === 'youtube') {
+    return `https://www.youtube.com/watch?v=${contentId}`;
+  }
+  if (provider === 'twitter') {
+    return `https://twitter.com/i/web/status/${contentId}`;
+  }
+  return '';
+}
+
+/** 可跳转的 Embed 卡片段落 */
+function pushLinkCard(segments: FanboxBodySegment[], text: string, linkUrl: string, thumbnailUrl: string): void {
+  if (text.length === 0 && linkUrl.length === 0) {
+    return;
+  }
+  const segment = new FanboxBodySegment();
+  segment.kind = FanboxSegmentKind.Embed;
+  segment.text = text;
+  segment.linkUrl = linkUrl;
+  segment.thumbnailUrl = thumbnailUrl;
+  segment.key = `embed-${segments.length}`;
   segments.push(segment);
 }
 

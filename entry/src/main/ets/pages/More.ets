@@ -110,16 +110,48 @@ export struct More {
       }),
       // 功能
       new CustomItemInfo({ id: 'function', title: $r('app.string.function'), type: ItemActionType.GROUP }),
-      // 小说
-      new CustomItemInfo({
-        symbol: !appSettings.novel_mode ? $r('sys.symbol.list_book') : $r('sys.symbol.bookmark_picture'),
-        title: appSettings.novel_mode ? $r('app.string.illust') : $r('app.string.novel'),
-        type: ItemActionType.ROUTER_BLANK,
-        id: 'novel_mode',
-        onChange: () => {
-          moreVM.switchMode()
-        }
-      }),
+      // 模式快速切换：显示当前模式之外的另外两个（插画 / 小说 / FANBOX 三选一互切）
+      ...(appSettings.fanbox_mode ? [
+        // FANBOX 模式下：插画 / 小说
+        new CustomItemInfo({
+          symbol: $r('sys.symbol.bookmark_picture'),
+          title: $r('app.string.illust'),
+          type: ItemActionType.ROUTER_BLANK,
+          id: 'illust_mode',
+          onChange: () => {
+            moreVM.switchToIllustMode()
+          }
+        }),
+        new CustomItemInfo({
+          symbol: $r('sys.symbol.list_book'),
+          title: $r('app.string.novel'),
+          type: ItemActionType.ROUTER_BLANK,
+          id: 'novel_mode',
+          onChange: () => {
+            moreVM.switchToNovelMode()
+          }
+        })
+      ] : [
+        // 插画/小说模式下：另一个内容模式 + FANBOX
+        new CustomItemInfo({
+          symbol: !appSettings.novel_mode ? $r('sys.symbol.list_book') : $r('sys.symbol.bookmark_picture'),
+          title: appSettings.novel_mode ? $r('app.string.illust') : $r('app.string.novel'),
+          type: ItemActionType.ROUTER_BLANK,
+          id: 'novel_mode',
+          onChange: () => {
+            moreVM.switchMode()
+          }
+        }),
+        new CustomItemInfo({
+          symbol: $r('sys.symbol.heart'),
+          title: $r('app.string.fanbox_mode_name'),
+          type: ItemActionType.ROUTER_BLANK,
+          id: 'fanbox_mode',
+          onChange: () => {
+            moreVM.switchToFanboxMode()
+          }
+        })
+      ]),
       // 漫画
       new CustomItemInfo({
         symbol: $r('sys.symbol.bookmark_book_closed'),
@@ -130,26 +162,16 @@ export struct More {
           this.pushTo('manga')
         }
       }),
-      // FANBOX 首页（Phase 2 浏览流）
-      new CustomItemInfo({
-        symbol: $r('sys.symbol.heart'),
-        title: 'FANBOX',
-        type: ItemActionType.ROUTER_BLANK,
-        id: 'fanbox_home',
-        onChange: () => {
-          this.pushTo('fanbox_home')
-        }
-      }),
-      // FANBOX 验证（Phase 1）
-      new CustomItemInfo({
-        symbol: $r('sys.symbol.heart'),
-        title: 'FANBOX 验证',
-        type: ItemActionType.ROUTER_BLANK,
-        id: 'fanbox_verify',
-        onChange: () => {
-          this.pushTo('fanbox_login')
-        }
-      }),
+      // FANBOX 验证（登录 FANBOX，获取 FANBOXSESSID cookie）——暂时用不上
+      // new CustomItemInfo({
+      //   symbol: $r('sys.symbol.heart'),
+      //   title: 'FANBOX 验证',
+      //   type: ItemActionType.ROUTER_BLANK,
+      //   id: 'fanbox_verify',
+      //   onChange: () => {
+      //     this.pushTo('fanbox_login')
+      //   }
+      // }),
       // 关于
       new CustomItemInfo({ id: 'about', title: $r('app.string.about'), type: ItemActionType.GROUP }),
       new CustomItemInfo({
@@ -220,7 +242,7 @@ export struct More {
       .layoutWeight(1)
       .scrollBar(BarState.Off)
       .backgroundColor(Color.Transparent)
-      .contentEndOffset(PixState.bottomRectHeight + 12)
+      .contentEndOffset(PixState.tabBarEndOffset)
     }
     .width('100%')
     .backgroundColor($r('sys.color.background_primary'))

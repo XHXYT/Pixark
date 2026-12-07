@@ -195,6 +195,18 @@ struct UserSettings {
         }
       }),
       new CustomItemInfo({
+        symbol: $r('sys.symbol.shuffle'),
+        title: $r('app.string.fanbox_home_shuffle'),
+        subtitle: $r('app.string.fanbox_home_shuffle_sub'),
+        type: ItemActionType.TOGGLE,
+        id: 'fanbox_home_shuffle',
+        value: appSettings.fanbox_home_shuffle,
+        onChange: (value) => {
+          appSettings.fanbox_home_shuffle = value as boolean
+          appSettings.save()
+        }
+      }),
+      new CustomItemInfo({
         symbol: $r('sys.symbol.ai_edit'),
         title: $r('app.string.display_ai_tag'),
         type: ItemActionType.TOGGLE,
@@ -338,7 +350,7 @@ struct UserSettings {
         }
       }),
       new CustomItemInfo({
-        symbol: $r('sys.symbol.share'),
+        symbol: $r('sys.symbol.doc_text_badge_arrow_right'),
         title: $r('app.string.novel_auto_export'),
         subtitle: $r('app.string.novel_auto_export_sub'),
         type: ItemActionType.TOGGLE,
@@ -346,6 +358,18 @@ struct UserSettings {
         value: appSettings.novel_auto_export,
         onChange: (value) => {
           appSettings.novel_auto_export = value as boolean
+          appSettings.save()
+        }
+      }),
+      new CustomItemInfo({
+        symbol: $r('sys.symbol.share'),
+        title: $r('app.string.fanbox_auto_export'),
+        subtitle: $r('app.string.fanbox_auto_export_sub'),
+        type: ItemActionType.TOGGLE,
+        id: 'fanbox_auto_export',
+        value: appSettings.fanbox_auto_export,
+        onChange: (value) => {
+          appSettings.fanbox_auto_export = value as boolean
           appSettings.save()
         }
       }),

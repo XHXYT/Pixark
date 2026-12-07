@@ -49,14 +49,75 @@ export class MoreViewModel {
     return (this.currentUser?.id || 0).toString();
   }
 
+  /** 清路由栈回首页 Tab（模式切换后统一跳主页，避免残留上一模式的页面） */
+  private backToHomeTab() {
+    PixState.pageStack.clear()
+    PixState.fullScreenStack.clear()
+    PixState.currentTab = 0
+    try {
+      PixState.tabsController.changeIndex(0)
+    } catch (e) {
+      logger.warn(`changeIndex failed: ${JSON.stringify(e)}`)
+    }
+  }
+
   switchMode() {
     appSettings.novel_mode = !appSettings.novel_mode
+    this.backToHomeTab()
     EventHub.sendEvent(EventKey.FetchData)
     if (appSettings.novel_mode) {
       toastUtil.showToast({ message: ResourceUtils.getString($r('app.string.enter')) + ResourceUtils.getString($r('app.string.novel_mode')) })
     } else {
       toastUtil.showToast({ message: ResourceUtils.getString($r('app.string.enter')) + ResourceUtils.getString($r('app.string.illust_mode')) })
     }
+  }
+
+  /** 切换 FANBOX 应用模式：清路由栈回首页 Tab，避免残留上一模式的页面 */
+  switchFanboxMode() {
+    appSettings.fanbox_mode = !appSettings.fanbox_mode
+    this.backToHomeTab()
+    EventHub.sendEvent(EventKey.FetchData)
+    if (appSettings.fanbox_mode) {
+      toastUtil.showToast({ message: $r('app.string.fanbox_mode_entered') })
+    } else {
+      toastUtil.showToast({ message: $r('app.string.fanbox_mode_exited') })
+    }
+  }
+
+  /** 切到插画模式（More 页三模式互切：从 FANBOX / 小说模式进入） */
+  switchToIllustMode() {
+    if (appSettings.fanbox_mode) {
+      appSettings.fanbox_mode = false
+      appSettings.novel_mode = false
+      this.afterModeSwitch($r('app.string.illust'))
+    } else if (appSettings.novel_mode) {
+      this.switchMode()
+    }
+  }
+
+  /** 切到小说模式（More 页三模式互切：从 FANBOX / 插画模式进入） */
+  switchToNovelMode() {
+    if (appSettings.fanbox_mode) {
+      appSettings.fanbox_mode = false
+      appSettings.novel_mode = true
+      this.afterModeSwitch($r('app.string.novel'))
+    } else if (!appSettings.novel_mode) {
+      this.switchMode()
+    }
+  }
+
+  /** 切到 FANBOX 模式（More 页三模式互切） */
+  switchToFanboxMode() {
+    if (!appSettings.fanbox_mode) {
+      this.switchFanboxMode()
+    }
+  }
+
+  /** 从 FANBOX 退出到插画/小说模式：清路由栈回首页 Tab 并刷新数据 */
+  private afterModeSwitch(modeName: ResourceStr) {
+    this.backToHomeTab()
+    EventHub.sendEvent(EventKey.FetchData)
+    toastUtil.showToast({ message: ResourceUtils.getString($r('app.string.enter')) + ResourceUtils.getString(modeName) })
   }
 
   // 处理登出逻辑（saveAccount：是否保留账号记录，供登录页快速登录）

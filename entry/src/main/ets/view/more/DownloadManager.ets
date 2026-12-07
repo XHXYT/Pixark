@@ -9,6 +9,7 @@ import { toastUtil } from "../../common/utils/ToastUtils";
 import { NaviContainer } from "../../components/NaviContainer";
 import { PixivImageComponent } from "../../components/PixivImage";
 import { appSettings } from "../../common/entity/SettingsModel";
+import { openFanboxImageViewer } from "../../common/utils/FanboxImageUtils";
 
 const logger = createLogger('DownloadManager');
 
@@ -127,6 +128,12 @@ struct DownloadManager {
               } else if (this.dVM.isNovelCoverRecord(item)) {
                 // 小说封面记录：illust_id 存的是 novel_id，跳小说详情而非插画详情
                 this.openNovel(item.illust_id);
+              } else if (this.dVM.isFanboxFileRecord(item)) {
+                // FANBOX 附件记录：跳转来源投稿详情（无来源 ID 不动作）
+                this.openFanboxPost(item);
+              } else if (this.dVM.isFanboxRecord(item)) {
+                // FANBOX 图片记录：重新打开大图查看器
+                openFanboxImageViewer([item.url], 0, item.title, item.artistName);
               } else {
                 // 打开插画详情
                 this.openIllust(item.illust_id);
@@ -439,7 +446,7 @@ struct DownloadManager {
   }
 
   // 类型徽记：小胶囊标签（封面 / 单篇小说 / 系列小说）
-  @Builder TypeBadge(label: string, bgColor: ResourceColor, marginBottom: number = 0) {
+  @Builder TypeBadge(label: ResourceStr, bgColor: ResourceColor, marginBottom: number = 0) {
     Text(label)
       .fontSize(10)
       .fontColor(Color.White)
@@ -467,7 +474,19 @@ struct DownloadManager {
       Column() {
         // 小说封面记录：显示「封面」徽记（区别于普通插画下载）
         if (this.dVM.isNovelCoverRecord(item)) {
-          this.TypeBadge('封面', '#E8710A', 4)
+          this.TypeBadge($r('app.string.fanbox_badge_cover'), '#E8710A', 4)
+        } else if (this.dVM.isFanboxFileRecord(item)) {
+          // FANBOX 附件记录：显示「附件」徽记（区别于 FANBOX 图片下载）
+          this.TypeBadge($r('app.string.fanbox_badge_attachment'), '#0A59F7', 4)
+        } else if (this.dVM.isFanboxCoverRecord(item)) {
+          // FANBOX 封面图记录：显示「封面」徽记（区别于 FANBOX 正文图下载）
+          this.TypeBadge($r('app.string.fanbox_badge_cover'), '#EB2F96', 4)
+        } else if (this.dVM.isFanboxProfileImageRecord(item)) {
+          // FANBOX 创作者资料图记录：显示「资料」徽记（个人资料页展示图）
+          this.TypeBadge($r('app.string.fanbox_badge_profile'), '#14C9C9', 4)
+        } else if (appSettings.novel_mode && item.source_mode === 'novel') {
+          // 小说模式下下载的插画：显示「插画」徽记（与小说记录区分）
+          this.TypeBadge('插画', '#00A870', 4)
         }
         Text(item.title || $r('app.string.unknown_works'))
           .fontSize(16)
@@ -489,9 +508,49 @@ struct DownloadManager {
     .layoutWeight(1)
   }
 
+  /** FANBOX 下载记录跳转来源投稿详情（fanbox_post_id 为空不动作） */
+  private openFanboxPost(item: DownloadRecordInfo): void {
+    const postId = item.fanbox_post_id ?? '';
+    if (postId.length > 0) {
+      PixState.pushPage('fanbox_post_detail', postId, true);
+    }
+  }
+
+  /** FANBOX 下载记录跳转来源创作者详情（fanbox_creator_id 为空不动作） */
+  private openFanboxCreator(item: DownloadRecordInfo): void {
+    const creatorId = item.fanbox_creator_id ?? '';
+    if (creatorId.length > 0) {
+      PixState.pushPage('fanbox_creator', creatorId, true);
+    }
+  }
+
   // 下载状态与操作（列表项右侧）
   @Builder StatusActions(item: DownloadRecordInfo) {
     Row({ space: 8 }) {
+      // FANBOX 记录：跳转来源投稿详情（无来源 ID 的旧数据不显示）
+      if (this.dVM.isFanboxRecord(item) && item.fanbox_post_id) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.doc_text'))
+            .fontSize(18)
+            .fontColor([$r('sys.color.ohos_id_color_primary')])
+        }
+        .backgroundColor(Color.Transparent)
+        .onClick(() => {
+          this.openFanboxPost(item);
+        })
+      }
+      // FANBOX 记录：跳转来源创作者详情
+      if (this.dVM.isFanboxRecord(item) && item.fanbox_creator_id) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.person_crop_circle_fill'))
+            .fontSize(18)
+            .fontColor([$r('sys.color.ohos_id_color_primary')])
+        }
+        .backgroundColor(Color.Transparent)
+        .onClick(() => {
+          this.openFanboxCreator(item);
+        })
+      }
       if (item.status === request.agent.State.COMPLETED) {
         // 保存标志（仅当沙箱有文件且尚未保存过时显示；小说为导出 TXT）
         if (!item.savedToGallery && this.dVM.isFileInSandbox(item.filePath)) {

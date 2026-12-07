@@ -18,7 +18,9 @@ export struct NovelListView {
   @Param withUnfavorite: boolean = false
 
   @Event onItemClick: (novel: PixivNovel) => void
-  @Event onReachEnd: () => void
+  // 默认空实现：主页场景不接触底（外层 List 统一分页），自滚页面自行传入
+  @Event onReachEnd: () => void = () => {
+  }
   @Event onUnfavorited: () => void = () => {
   }
 
@@ -29,11 +31,15 @@ export struct NovelListView {
 
   build() {
     List({ space: 0 }) {
-      ForEach(this.novelList, (novel: PixivNovel) => {
-        ListItem() {
-          this.NovelItem(novel)
-        }
-      }, (novel: PixivNovel) => novel.id.toString())
+      // ForEach 为全量渲染；NovelItem 为共享 Builder 无每项本地态，懒加载 + 复用安全
+      Repeat(this.novelList)
+        .each((repeatItem: RepeatItem<PixivNovel>) => {
+          ListItem() {
+            this.NovelItem(repeatItem.item)
+          }
+        })
+        .key((novel: PixivNovel) => novel.id.toString())
+        .virtualScroll()
     }
     .width('100%')
     .layoutWeight(1)

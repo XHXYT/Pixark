@@ -17,12 +17,15 @@ import { homeViewModel } from '../viewmodel/HomeViewModel';
 import { Login } from './Login';
 import UIConstants from '../common/constants/UIConstants';
 import { More } from './More';
+import { FanboxCreatorsTab } from '../view/fanbox/FanboxCreatorsPage';
+import { FanboxFollowingTab } from '../view/fanbox/FanboxFollowingPage';
 import { createLogger } from '../common/utils/Logger';
 import { appSettings, UISettings } from '../common/entity/SettingsModel';
 import { motion } from '@kit.MultimodalAwarenessKit';
 import { HoldingHandleUtil } from '../common/utils/HoldingHandleUtil';
 import { KeyCode } from '@kit.InputKit';
 import { batchSelect } from '../components/BatchSelect';
+import { globalCover, GlobalCoverHost } from '../components/GlobalCover';
 
 
 const logger = createLogger('Index')
@@ -57,6 +60,11 @@ struct Index {
   }
 
   onBackPress(): boolean {
+    // 全局全屏模态打开中：返回先关闭模态，不退出应用
+    if (globalCover.visible) {
+      globalCover.close()
+      return true
+    }
     // 批量选择模式：返回先退出选择，不退出应用
     if (batchSelect.active) {
       batchSelect.cancel()
@@ -72,83 +80,89 @@ struct Index {
       if (PixState.windowMode) {
         this.PcMainContent()
       } else {
-      Navigation(PixState.pageStack) {
-        this.MainContent()
-      }
-      .height('100%')
-      .width('100%')
-      .hideToolBar(true)
-      .hideTitleBar(true)
-      .mode(NavigationMode.Stack)
-      .transition(TransitionEffect.OPACITY)
-      // TODO 实现图片流一镜到底转场
-/*      .customNavContentTransition((from: NavContentInfo, to: NavContentInfo, operation: NavigationOperation) => {
-        if ((!from || !to) || (!from.name || !to.name) || (!from.navDestinationId || !to.navDestinationId)) {
-          return undefined;
+        Navigation(PixState.pageStack) {
+          this.MainContent()
         }
-        let fromParam: AnimateCallback = CustomTransition.getInstance().getAnimateParam(from.navDestinationId);
-        let toParam: AnimateCallback = CustomTransition.getInstance().getAnimateParam(to.navDestinationId);
-        CustomTransition.getInstance().operation = operation;
-        // Follow the hand interaction transition.
-        if (CustomTransition.getInstance().isInteractive) {
-          let customAnimation: NavigationAnimatedTransition = {
-            onTransitionEnd: () => {
-              this.isEnabled = true;
-              CustomTransition.getInstance().recoverState();
-              CustomTransition.getInstance().proxy = undefined;
-            },
-            transition: (transitionProxy: NavigationTransitionProxy) => {
-              CustomTransition.getInstance().proxy = transitionProxy;
-              this.isEnabled = false;
-              if (fromParam.onInteractive) {
-                fromParam.onInteractive();
-              }
-              if (toParam.onInteractive) {
-                toParam.onInteractive();
-              }
-            },
-            isInteractive: true
-          };
-          return customAnimation;
-        }
+        .height('100%')
+        .width('100%')
+        .hideToolBar(true)
+        .hideTitleBar(true)
+        .mode(NavigationMode.Stack)
+        .transition(TransitionEffect.OPACITY)
+        // TODO 实现图片流一镜到底转场
+        /*      .customNavContentTransition((from: NavContentInfo, to: NavContentInfo, operation: NavigationOperation) => {
+                if ((!from || !to) || (!from.name || !to.name) || (!from.navDestinationId || !to.navDestinationId)) {
+                  return undefined;
+                }
+                let fromParam: AnimateCallback = CustomTransition.getInstance().getAnimateParam(from.navDestinationId);
+                let toParam: AnimateCallback = CustomTransition.getInstance().getAnimateParam(to.navDestinationId);
+                CustomTransition.getInstance().operation = operation;
+                // Follow the hand interaction transition.
+                if (CustomTransition.getInstance().isInteractive) {
+                  let customAnimation: NavigationAnimatedTransition = {
+                    onTransitionEnd: () => {
+                      this.isEnabled = true;
+                      CustomTransition.getInstance().recoverState();
+                      CustomTransition.getInstance().proxy = undefined;
+                    },
+                    transition: (transitionProxy: NavigationTransitionProxy) => {
+                      CustomTransition.getInstance().proxy = transitionProxy;
+                      this.isEnabled = false;
+                      if (fromParam.onInteractive) {
+                        fromParam.onInteractive();
+                      }
+                      if (toParam.onInteractive) {
+                        toParam.onInteractive();
+                      }
+                    },
+                    isInteractive: true
+                  };
+                  return customAnimation;
+                }
 
-        // User-defined transition routes are controlled by the from and to names.
-        if (!this.isCustomTransitionEnabled(from.name, to.name)) {
-          return undefined;
-        }
+                // User-defined transition routes are controlled by the from and to names.
+                if (!this.isCustomTransitionEnabled(from.name, to.name)) {
+                  return undefined;
+                }
 
-        // For the scene where button A is clicked to go to the custom transition and button B is clicked to go to the default transition,
-        // it is necessary to judge whether the animation is registered to decide whether to go to the custom transition.
-        // fromPage and toPage registerNavParam do not pass animation parameters, go to the default transition.
-        if (!fromParam.animation && !toParam.animation) {
-          return undefined;
-        }
+                // For the scene where button A is clicked to go to the custom transition and button B is clicked to go to the default transition,
+                // it is necessary to judge whether the animation is registered to decide whether to go to the custom transition.
+                // fromPage and toPage registerNavParam do not pass animation parameters, go to the default transition.
+                if (!fromParam.animation && !toParam.animation) {
+                  return undefined;
+                }
 
-        // After all judgments are completed, construct customAnimation to the system side call, execute the custom transition animation.
-        let customAnimation: NavigationAnimatedTransition = {
-          onTransitionEnd: (isSuccess: boolean) => {
-            logger.debug(`current transition result is ${isSuccess}`);
-            this.isEnabled = true;
-          },
-          timeout: 1000,
-          transition: (transitionProxy: NavigationTransitionProxy) => {
-            this.isEnabled = false;
-            if (fromParam.animation) {
-              fromParam.animation(transitionProxy);
-            }
-            if (toParam.animation) {
-              toParam.animation(transitionProxy);
-            }
-          }
-        };
-        return customAnimation;
-      })*/
+                // After all judgments are completed, construct customAnimation to the system side call, execute the custom transition animation.
+                let customAnimation: NavigationAnimatedTransition = {
+                  onTransitionEnd: (isSuccess: boolean) => {
+                    logger.debug(`current transition result is ${isSuccess}`);
+                    this.isEnabled = true;
+                  },
+                  timeout: 1000,
+                  transition: (transitionProxy: NavigationTransitionProxy) => {
+                    this.isEnabled = false;
+                    if (fromParam.animation) {
+                      fromParam.animation(transitionProxy);
+                    }
+                    if (toParam.animation) {
+                      toParam.animation(transitionProxy);
+                    }
+                  }
+                };
+                return customAnimation;
+              })*/
       }
     }
     // 未登录显示登录页
     else {
       Login({ mode: 'main' })
     }
+  }
+
+  /** 全局全屏模态宿主（bindContentCover 内容） */
+  @Builder
+  CoverHost() {
+    GlobalCoverHost()
   }
 
   @Builder
@@ -164,6 +178,13 @@ struct Index {
     }
     .height('100%')
     .width('100%')
+    .bindContentCover(globalCover.visible, this.CoverHost(), {
+      modalTransition: ModalTransition.DEFAULT,
+      onDisappear: () => {
+        // 系统侧关闭（返回键等）后同步状态，供下次打开
+        globalCover.close()
+      }
+    })
   }
 
   // PC 窗口模式布局
@@ -194,16 +215,29 @@ struct Index {
               .height(40);
           }
           Stack() {
-            Home()
-              .visibility(PixState.currentTab === 0 ? Visibility.Visible : Visibility.Hidden)
-            Rank()
-              .visibility(PixState.currentTab === 1 ? Visibility.Visible : Visibility.Hidden)
-            Favorite()
-              .visibility(PixState.currentTab === 2 ? Visibility.Visible : Visibility.Hidden)
-            SearchPage()
-              .visibility(PixState.currentTab === 3 ? Visibility.Visible : Visibility.Hidden)
-            More()
-              .visibility(PixState.currentTab === 4 ? Visibility.Visible : Visibility.Hidden)
+            if (appSettings.fanbox_mode) {
+              Home()
+                .visibility(PixState.currentTab === 0 ? Visibility.Visible : Visibility.Hidden)
+              FanboxCreatorsTab()
+                .visibility(PixState.currentTab === 1 ? Visibility.Visible : Visibility.Hidden)
+              FanboxFollowingTab()
+                .visibility(PixState.currentTab === 2 ? Visibility.Visible : Visibility.Hidden)
+              SearchPage()
+                .visibility(PixState.currentTab === 3 ? Visibility.Visible : Visibility.Hidden)
+              More()
+                .visibility(PixState.currentTab === 4 ? Visibility.Visible : Visibility.Hidden)
+            } else {
+              Home()
+                .visibility(PixState.currentTab === 0 ? Visibility.Visible : Visibility.Hidden)
+              Rank()
+                .visibility(PixState.currentTab === 1 ? Visibility.Visible : Visibility.Hidden)
+              Favorite()
+                .visibility(PixState.currentTab === 2 ? Visibility.Visible : Visibility.Hidden)
+              SearchPage()
+                .visibility(PixState.currentTab === 3 ? Visibility.Visible : Visibility.Hidden)
+              More()
+                .visibility(PixState.currentTab === 4 ? Visibility.Visible : Visibility.Hidden)
+            }
           }
           .width('100%')
           .height('100%')
@@ -234,7 +268,19 @@ struct Index {
     .onKeyEvent((event: KeyEvent) => {
       // ESC 键返回上一页（优先弹全屏栈）
       if (event.type === KeyType.Down && event.keyCode === KeyCode.KEYCODE_ESCAPE) {
+        // 全局全屏模态打开中：ESC 先关闭模态
+        if (globalCover.visible) {
+          globalCover.close()
+          return
+        }
         PixState.popPage(true)
+      }
+    })
+    .bindContentCover(globalCover.visible, this.CoverHost(), {
+      modalTransition: ModalTransition.DEFAULT,
+      onDisappear: () => {
+        // 系统侧关闭（返回键等）后同步状态，供下次打开
+        globalCover.close()
       }
     })
   }
@@ -409,7 +455,19 @@ struct Index {
   }
   @Builder
   TabContentBuilder(index: number) {
-    if (index == 0) {
+    if (appSettings.fanbox_mode) {
+      if (index == 0) {
+        Home()
+      } else if (index == 1) {
+        FanboxCreatorsTab()
+      } else if (index == 2) {
+        FanboxFollowingTab()
+      } else if (index == 3) {
+        SearchPage()
+      } else {
+        More()
+      }
+    } else if (index == 0) {
       Home()
     } else if (index == 1) {
       Rank()
@@ -423,6 +481,17 @@ struct Index {
   }
 
   getTabList(): TabBuild[] {
+    // FANBOX 模式：Tab1/Tab2 换为创作者/关注（FANBOX 无排行榜与收藏）
+    if (appSettings.fanbox_mode) {
+      const fanboxTabs: TabBuild[] = [
+        { name: 'home', title: $r('app.string.home'), icon: $r('sys.symbol.house'), icon_fill: $r('sys.symbol.house_fill') },
+        { name: 'creators', title: $r('app.string.fanbox_tab_creators'), icon: $r('sys.symbol.person_2'), icon_fill: $r('sys.symbol.person_2') },
+        { name: 'following', title: $r('app.string.fanbox_tab_following'), icon: $r('sys.symbol.heart'), icon_fill: $r('sys.symbol.heart_fill') },
+        { name: 'search', title: $r('app.string.search'), icon: $r('sys.symbol.curve_magnifyingglass'), icon_fill: $r('sys.symbol.AI_search') },
+        { name: 'more', title: $r('app.string.more'), icon: $r('sys.symbol.square_grid_2x2'), icon_fill: $r('sys.symbol.square_fill_grid_2x2') }
+      ]
+      return fanboxTabs
+    }
     const tabList: TabBuild[] = [
       { name: 'home', title: $r('app.string.home'), icon: $r('sys.symbol.house'), icon_fill: $r('sys.symbol.house_fill') },
       { name: 'rank', title: $r('app.string.rank'), icon: $r('sys.symbol.ranking_badge_bolt'), icon_fill: $r('sys.symbol.ranking_badge_bolt') },

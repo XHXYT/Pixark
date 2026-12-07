@@ -176,7 +176,10 @@ export struct PixivImageComponent {
         ImageKnifeComponentV2({
           imageKnifeOption: {
             loadSrc: this.effectiveUrl(),
-            placeholderSrc: $rawfile('loading_failed.jpg'),
+            // 加载中占位与失败图分开：请求在途显示加载占位图，失败才显示失败图
+            // （此前占位/失败混用 loading_failed.jpg，标准模式请求在途会先闪"图片不存在"图）
+            placeholderSrc: this.placeholderSrc,
+            errorSrc: $rawfile('loading_failed.jpg'),
             objectFit: this.imageObjectFit,
             border: this.imageBorder,
             // 开启降采样，减少内存占用
