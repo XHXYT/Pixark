@@ -1,4 +1,4 @@
-import { LengthMetrics, componentUtils, display, window } from '@kit.ArkUI';
+import { LengthMetrics, display, window } from '@kit.ArkUI';
 import { NovelDetailViewModel } from '../viewmodel/NovelDetailViewModel';
 import { PixivImageComponent } from '../components/PixivImage';
 import { PixivImageViewer } from '../components/ImageViewer';
@@ -63,8 +63,9 @@ struct NovelDetail {
 
   // 原生阅读器滚动进度追踪
   private scroller: Scroller = new Scroller();
-  private viewportHeight: number = 0;
-  private contentHeight: number = 0;
+  // 懒加载列表首个可见段落下标（进度百分比/页眉章题/恢复定位都基于它，替代全量像素测量）；
+  // @Local：页脚百分比绑定 computeReadPercent() 读它，非响应式字段滚动时不会触发刷新
+  @Local firstVisibleParaIdx: number = 0;
   private lastSavedPercent: number = -1;
   // 滚动模式页眉标题（视口顶端所在章题，无章题回退小说标题）
   @Local scrollHeaderTitle: string = '';
@@ -1012,86 +1013,92 @@ struct NovelDetail {
   // 原生阅读器
   @Builder
   NativeReader() {
-    Scroll(this.scroller) {
-      Column() {
-        // 顶部留白：工具栏隐藏时预留眉区 + 正文顶边距（捕获快照 + contentTopVp，与分页一致），文字不钻页眉
-        Blank().height(this.showReadingBars
-          ? (PixState.topRectHeight + 52)
-          : (this.scrollHeaderZoneVp + 8))
-        // 正文区域
-        Column({ space: 0 }) {
-          ForEach(this.vm!.paragraphs, (paragraph: NovelParagraph, idx: number) => {
-            if (paragraph.kind === 'image') {
+    // 懒加载列表：此前 Scroll+Column+ForEach 全量挂载全部段落，长篇几千 Text 节点导致滚动卡顿；
+    // 列表结构 = 头部留白 + 段落（下标 = 列表下标 - 1）+ 底部留白
+    List({ space: 0, scroller: this.scroller }) {
+      // 顶部留白：工具栏隐藏时预留眉区 + 正文顶边距（捕获快照 + contentTopVp，与分页一致），文字不钻页眉
+      ListItem() {
+        Column()
+          .width('100%')
+          .height(this.showReadingBars
+            ? (PixState.topRectHeight + 52)
+            : (this.scrollHeaderZoneVp + 8))
+      }
+      Repeat(this.vm!.paragraphs)
+        .each((repeatItem: RepeatItem<NovelParagraph>) => {
+          ListItem() {
+            if (repeatItem.item.kind === 'image') {
               // 插图段：[pixivimage:]/[uploadedimage:]（加载后按真实宽高比修正）
-              NovelImageView({ url: paragraph.imageUrl })
+              NovelImageView({ url: repeatItem.item.imageUrl })
                 .width('100%')
                 .margin({ top: this.vm!.fontSize * 0.5, bottom: this.vm!.fontSize * 0.5 })
-                .id(`np_${idx}`)
-            } else if (paragraph.kind === 'jump') {
+                .id(`np_${repeatItem.index}`)
+            } else if (repeatItem.item.kind === 'jump') {
               // 页内跳转段：[jump:N]（主题色整行可点，点击滚动到目标段）
-              Text(paragraph.text)
+              Text(repeatItem.item.text)
                 .fontSize(this.vm!.fontSize)
                 .lineHeight(this.vm!.fontSize * this.vm!.lineHeight)
                 .fontColor(this.readerAccent())
                 .width('100%')
                 .textIndent(this.vm!.fontSize * 2)
                 .margin({ bottom: this.vm!.fontSize * 0.3 })
-                .id(`np_${idx}`)
+                .id(`np_${repeatItem.index}`)
                 .onClick(() => {
-                  this.jumpScrollTo(paragraph.jumpTargetPara);
+                  this.jumpScrollTo(repeatItem.item.jumpTargetPara);
                 })
-            } else if (paragraph.isTitle) {
-              Text(paragraph.text)
+            } else if (repeatItem.item.isTitle) {
+              Text(repeatItem.item.text)
                 .fontSize(this.vm!.fontSize + 4)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(getThemeConfig(UISettings.reading_color_mode).text)
                 .width('100%')
                 .margin({ top: this.vm!.fontSize * 0.9, bottom: this.vm!.fontSize * 0.5 })
-                .id(`np_${idx}`)
-            } else if (paragraph.emojiSpans.length > 0) {
+                .id(`np_${repeatItem.index}`)
+            } else if (repeatItem.item.emojiSpans.length > 0) {
               // 行内表情段：[pixivemoji] PUA 占位符切分 Span/ImageSpan 混排
               NovelEmojiText({
-                text: paragraph.text,
+                text: repeatItem.item.text,
                 fontSizeFp: this.vm!.fontSize,
                 lineHeightFp: this.vm!.fontSize * this.vm!.lineHeight,
                 fontColor: getThemeConfig(UISettings.reading_color_mode).text,
                 textIndentFp: this.vm!.fontSize * 2,
-                emojiNames: paragraph.emojiSpans.map((span: NovelEmojiSpan): string => span.name),
+                emojiNames: repeatItem.item.emojiSpans.map((span: NovelEmojiSpan): string => span.name),
                 emojiStore: this.vm!.emojiBitmaps,
               })
                 .width('100%')
                 .margin({ bottom: this.vm!.fontSize * 0.3 })
-                .id(`np_${idx}`)
+                .id(`np_${repeatItem.index}`)
             } else {
-              Text(paragraph.text)
+              Text(repeatItem.item.text)
                 .fontSize(this.vm!.fontSize)
                 .lineHeight(this.vm!.fontSize * this.vm!.lineHeight)
                 .fontColor(getThemeConfig(UISettings.reading_color_mode).text)
                 .width('100%')
                 .textIndent(this.vm!.fontSize * 2)
                 .margin({ bottom: this.vm!.fontSize * 0.3 })
-                .id(`np_${idx}`)
+                .id(`np_${repeatItem.index}`)
             }
-          }, (paragraph: NovelParagraph): string =>
-            `${paragraph.kind}_${paragraph.isTitle ? 1 : 0}_${paragraph.text}_${paragraph.imageUrl}_${paragraph.emojiSpans.length}_${paragraph.jumpTargetPara}`)
-        }
-        .width('100%')
-        .padding({ left: 20, right: 20 })
-        .onAreaChange((_oldValue: Area, newValue: Area) => {
-          this.contentHeight = Number(newValue.height);
+          }
         })
-        // 底部留白：动态计算，防止文字被底栏/手势条遮挡
-        Blank().height(this.calculateBottomPadding())
+        // 段落数组仅在正文加载后赋值一次（不可变），下标即稳定键；不用全文 key 省去几千次长串拼接
+        .key((_paragraph: NovelParagraph, idx: number) => `p_${idx}`)
+        .virtualScroll()
+      // 底部留白：动态计算，防止文字被底栏/手势条遮挡
+      ListItem() {
+        Column()
+          .width('100%')
+          .height(this.calculateBottomPadding())
       }
-      .width('100%')
     }
     .width('100%')
     .height('100%')
+    .padding({ left: 20, right: 20 })
+    // 预渲染前后若干段，快滑时文字/插图提前建好
+    .cachedCount(4)
     .id('novel_scroll_root')
-    .onAreaChange((_oldValue: Area, newValue: Area) => {
-      this.viewportHeight = Number(newValue.height);
-    })
-    .onDidScroll((_scrollOffset: number, _scrollState: ScrollState) => {
+    .onScrollIndex((start: number, _end: number, _center: number) => {
+      // 减去头部留白项；首段未进视口时按 0 处理
+      this.firstVisibleParaIdx = Math.max(0, start - 1);
       this.trackProgress();
       this.updateScrollHeaderTitle();
     })
@@ -1412,6 +1419,8 @@ struct NovelDetail {
     }
     // 状态栏可见时捕获眉区高（与分页 buildMetrics 同源同时机）
     this.scrollHeaderZoneVp = Math.max(PixState.topRectHeight, 32) + 20;
+    // 进阅读重置可见段追踪（上次会话/上次小说的残留值会污染进度计算）
+    this.firstVisibleParaIdx = 0;
     if (!this.vm.hasTextLoaded) {
       this.vm.isTextLoading = true;
     }
@@ -1457,14 +1466,15 @@ struct NovelDetail {
     }
   }
 
-  /** 计算当前阅读百分比（0-100），无法计算时返回 -1 */
+  /** 计算当前阅读百分比（0-100，按首可见段落下标估算），无法计算时返回 -1 */
   private computeReadPercent(): number {
-    const scrollable = this.contentHeight - this.viewportHeight;
-    if (scrollable <= 0) return -1;
-    // 阅读 UI 卸载后 Scroller 已解绑，currentOffset() 可能返回 undefined
-    const offset = this.scroller.currentOffset();
-    if (!offset) return -1;
-    return Math.min(100, Math.max(0, Math.round((offset.yOffset / scrollable) * 100)));
+    const vm = this.vm;
+    if (vm === null || vm.paragraphs.length <= 1) {
+      return -1;
+    }
+    const last: number = vm.paragraphs.length - 1;
+    const idx: number = Math.min(Math.max(this.firstVisibleParaIdx, 0), last);
+    return Math.min(100, Math.max(0, Math.round((idx / last) * 100)));
   }
 
   /** 滚动模式页眉标题：视口顶端所在章题（最近一个 [chapter:]），否则小说标题（与分页眉页同源） */
@@ -1479,22 +1489,14 @@ struct NovelDetail {
       return;
     }
     this.lastHeaderRefreshMs = now;
-    // 只查询章题段（数量少），取全局 Y 已进入眉区下沿的最后一个章题
-    const threshold: number = this.scrollHeaderZoneVp;
+    // 懒加载列表章题段未必挂载，不能查组件坐标；
+    // 按首可见段落下标取最近一个已越过视口顶端的章题（章题在首可见段之前即视为已滚过）
+    const currentIdx: number = this.firstVisibleParaIdx;
     let result: string = vm.novelInfo?.title ?? '';
-    for (let i: number = 0; i < vm.paragraphs.length; i++) {
-      if (!vm.paragraphs[i].isTitle) {
-        continue;
-      }
-      try {
-        const rect = this.getUIContext().getComponentUtils().getRectangleById(`np_${i}`);
-        if (rect.windowOffset.y <= threshold) {
-          result = vm.paragraphs[i].text;
-        } else {
-          break;
-        }
-      } catch (e) {
-        break;
+    const scanEnd: number = Math.min(currentIdx, vm.paragraphs.length - 1);
+    for (let i: number = 0; i <= scanEnd; i++) {
+      if (vm.paragraphs[i].isTitle) {
+        result = vm.paragraphs[i].text;
       }
     }
     this.scrollHeaderTitle = result;
@@ -1509,17 +1511,20 @@ struct NovelDetail {
     }
     const saved = this.vm.savedProgress;
     if (saved < 5 || saved >= 100) return;
-    // 等待正文布局完成后恢复
+    // 等待列表布局完成后按段落下标恢复
     setTimeout(() => {
-      if (!this.isReadingMode || !this.vm || this.vm.readingMode !== 'native') return;
-      const scrollable = this.contentHeight - this.viewportHeight;
-      if (scrollable <= 0) return;
+      if (!this.isReadingMode || !this.vm || this.vm.readingMode !== 'native'
+        || this.vm.flipMode !== 'scroll' || this.vm.paragraphs.length <= 1) return;
+      const last: number = this.vm.paragraphs.length - 1;
+      const idx: number = Math.min(Math.max(Math.round(saved / 100 * last), 0), last);
       try {
-        this.scroller.scrollTo({ xOffset: 0, yOffset: scrollable * saved / 100, animation: false });
+        // +1 跳过头部留白项
+        this.scroller.scrollToIndex(idx + 1, false, ScrollAlign.START);
       } catch (e) {
-        logger.warn(`restore progress scrollTo failed: ${e}`);
+        logger.warn(`restore progress scrollToIndex failed: ${e}`);
         return;
       }
+      this.firstVisibleParaIdx = idx;
       this.lastSavedPercent = saved;
       toastUtil.showToast({ message: $r('app.string.resume_reading_toast') });
     }, 400);
@@ -1875,25 +1880,17 @@ struct NovelDetail {
     return para.kind === 'jump' ? para.jumpTargetPara : -1;
   }
 
-  /** 滚动模式 [jump:N]：滚动到目标段落（componentUtils 键定位窗口偏移差值） */
+  /** 滚动模式 [jump:N]：滚动到目标段落（懒加载列表按下标定位，目标段未挂载也可直达） */
   private jumpScrollTo(targetPara: number): void {
     const vm = this.vm;
     if (vm === null || targetPara < 0 || targetPara >= vm.paragraphs.length) {
       return;
     }
     try {
-      const cu = this.getUIContext().getComponentUtils();
-      const targetRect: componentUtils.ComponentInfo = cu.getRectangleById(`np_${targetPara}`);
-      const scrollRect: componentUtils.ComponentInfo = cu.getRectangleById('novel_scroll_root');
-      const delta: number = targetRect.windowOffset.y - scrollRect.windowOffset.y;
-      const current: OffsetResult = this.scroller.currentOffset();
-      this.scroller.scrollTo({
-        xOffset: 0,
-        yOffset: Math.max(0, current.yOffset + delta),
-        animation: { duration: 300, curve: Curve.EaseInOut },
-      });
+      // +1 跳过头部留白项；smooth 动画滚动，目标段顶边对齐列表顶边
+      this.scroller.scrollToIndex(targetPara + 1, true, ScrollAlign.START);
     } catch (e) {
-      logger.warn(`jump scrollTo failed: ${e}`);
+      logger.warn(`jump scrollToIndex failed: ${e}`);
     }
   }
 
@@ -2164,6 +2161,8 @@ struct NovelDetail {
 
     this.saveCurrentProgress();
     this.lastSavedPercent = -1;
+    // 重置可见段追踪（新小说从 0 开始）
+    this.firstVisibleParaIdx = 0;
     // 重置分页状态（新书重建排版）
     this.pagedLayout = null;
     this.pagedMetrics = null;
