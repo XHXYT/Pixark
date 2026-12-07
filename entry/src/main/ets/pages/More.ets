@@ -130,6 +130,26 @@ export struct More {
           this.pushTo('manga')
         }
       }),
+      // FANBOX 首页（Phase 2 浏览流）
+      new CustomItemInfo({
+        symbol: $r('sys.symbol.heart'),
+        title: 'FANBOX',
+        type: ItemActionType.ROUTER_BLANK,
+        id: 'fanbox_home',
+        onChange: () => {
+          this.pushTo('fanbox_home')
+        }
+      }),
+      // FANBOX 验证（Phase 1）
+      new CustomItemInfo({
+        symbol: $r('sys.symbol.heart'),
+        title: 'FANBOX 验证',
+        type: ItemActionType.ROUTER_BLANK,
+        id: 'fanbox_verify',
+        onChange: () => {
+          this.pushTo('fanbox_login')
+        }
+      }),
       // 关于
       new CustomItemInfo({ id: 'about', title: $r('app.string.about'), type: ItemActionType.GROUP }),
       new CustomItemInfo({

@@ -25,6 +25,7 @@ import { AppConstants } from '../common/constants/AppConstants';
 import { rankVM } from '../viewmodel/RankViewModel';
 import { searchVM } from '../viewmodel/SearchViewModel';
 import { imageCache } from '../services/direct/ImageCache';
+import { setWebAssetRoot } from '../services/direct/WebDirect';
 import { muteFilter } from '../services/MuteFilter';
 import { bookTagStore } from '../services/BookTagStore';
 
@@ -115,6 +116,8 @@ export default class EntryAbility extends UIAbility {
   private async initAppEnvironment() {
     // 初始化上下文
     _PixState.Context = this.context
+    // WebView 静态资源缓存根（WebDirect 无代理环境登录页装配用）
+    setWebAssetRoot(this.context.filesDir)
     // 初始化首选项
     await preferenceUtil.init(this.context, 'pixark_preference');
     // 初始化KV数据库

@@ -5,6 +5,7 @@ import { PixState, _PixState } from "../entryability/AppState";
 import { imageCache, CachedImage } from "../services/direct/ImageCache";
 import { createLogger } from "../common/utils/Logger";
 import { NetworkMode, parseNetworkMode, DEFAULT_IMAGE_HOST } from "../services/direct/NetworkModeState";
+import { isFanboxImageUrl } from "../services/fanbox/FanboxModels";
 
 const logger = createLogger('PixivImage')
 
@@ -62,10 +63,14 @@ export struct PixivImageComponent {
    * API 组为标准模式或已改写为镜像图床时回退 ImageKnife（系统网络）
    */
   private isDirectUrl(): boolean {
+    const url = this.effectiveUrl();
+    // FANBOX 图床：ImageKnife 系统栈渲染异常，不依赖网络模式直接走应用直连缓存链
+    if (isFanboxImageUrl(url)) {
+      return true;
+    }
     if (parseNetworkMode(appSettings.network_mode_api) === NetworkMode.STANDARD) {
       return false;
     }
-    const url = this.effectiveUrl();
     const idx = url.indexOf('://')
     const rest = idx >= 0 ? url.substring(idx + 3) : url
     const hostEnd = rest.indexOf('/')
@@ -181,7 +186,7 @@ export struct PixivImageComponent {
                 // logger.debug(`[UserAvatar] 加载开始：`, JSON.stringify(imageInfo))
               },
               onLoadFailed: (err: string, imageInfo: ImageInfo) => {
-                // logger.debug(`[UserAvatar] 加载失败：${err}, Data: `, JSON.stringify(imageInfo))
+                logger.warn(`imageknife load failed: ${err}, url: ${this.effectiveUrl()}`)
               },
               onLoadSuccess: (imageInfo: ImageInfo) => {
                 this.onLoadListener(imageInfo.imageWidth, imageInfo.imageHeight)

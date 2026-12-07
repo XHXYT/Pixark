@@ -5,6 +5,7 @@ import { createLogger } from '../../common/utils/Logger';
 import { _PixState } from '../../entryability/AppState';
 import { pixiv } from '../PixivService';
 import { appSettings } from '../../common/entity/SettingsModel';
+import { isFanboxImageUrl } from '../fanbox/FanboxModels';
 
 const logger = createLogger('ImageCache');
 
@@ -102,13 +103,42 @@ class ImageCacheService {
       return disk;
     }
     try {
-      const bytes = await pixiv.fetchBytes(url);
+      const bytes = await pixiv.fetchBytes(url, this.refererForUrl(url));
       await this.writeDisk(url, bytes);
       return bytes;
     } catch (e) {
       logger.warn(`fetchBytesCached failed: ${url}`);
       return null;
     }
+  }
+
+  /** 图片防盗链 Referer：FANBOX 图床用 fanbox.cc，其余不传（DirectHttp 默认 app-api） */
+  private refererForUrl(url: string): string | undefined {
+    return isFanboxImageUrl(url) ? 'https://www.fanbox.cc' : undefined;
+  }
+
+  /**
+   * 磁盘缓存是否已有该 URL 且可解码为图片（FANBOX 正文图 WebView 预取前探测）；
+   * 不可解码（曾被写入错误页字节）顺手清除并返回 false
+   */
+  async diskImageValid(url: string): Promise<boolean> {
+    const buf = await this.readDisk(url);
+    if (buf === null) {
+      return false;
+    }
+    try {
+      await this.decode(buf, 720);
+      return true;
+    } catch (e) {
+      logger.warn(`disk cache not decodable, remove: ${url}`);
+      this.removeDisk(url);
+      return false;
+    }
+  }
+
+  /** 外部取回的图片字节直接写磁盘缓存（FANBOX 正文图经 WebView 通道取回后写入） */
+  async putBytes(url: string, buf: ArrayBuffer): Promise<void> {
+    await this.writeDisk(url, buf);
   }
 
   private async doLoad(url: string, targetWidthPx: number, key: string): Promise<CachedImage> {
@@ -125,7 +155,7 @@ class ImageCacheService {
       }
     }
     // 2. 网络拉取 + 写磁盘
-    const bytes = await pixiv.fetchBytes(url);
+    const bytes = await pixiv.fetchBytes(url, this.refererForUrl(url));
     await this.writeDisk(url, bytes);
     // 3. 解码 + 内存缓存
     const result = await this.decode(bytes, targetWidthPx);

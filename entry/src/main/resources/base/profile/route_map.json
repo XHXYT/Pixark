@@ -149,6 +149,21 @@
       "name": "novel_watch",
       "pageSourceFile": "src/main/ets/view/more/NovelWatchPage.ets",
       "buildFunction": "NovelWatchPageBuilder"
+    },
+    {
+      "name": "fanbox_login",
+      "pageSourceFile": "src/main/ets/view/login/FanboxLoginPage.ets",
+      "buildFunction": "FanboxLoginPage"
+    },
+    {
+      "name": "fanbox_home",
+      "pageSourceFile": "src/main/ets/view/fanbox/FanboxHomePage.ets",
+      "buildFunction": "FanboxHomePage"
+    },
+    {
+      "name": "fanbox_post_detail",
+      "pageSourceFile": "src/main/ets/view/fanbox/FanboxPostDetailPage.ets",
+      "buildFunction": "FanboxPostDetailPage"
     }
   ]
 }

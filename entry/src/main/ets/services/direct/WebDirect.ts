@@ -12,9 +12,11 @@
 import { webview } from '@kit.ArkWeb';
 import { WebNetErrorList } from '@ohos.web.netErrorList';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { fileIo } from '@kit.CoreFileKit';
 import { createLogger } from '../../common/utils/Logger';
 import { DirectHttpClient, ForwardRawResponse } from './DirectHttp';
 import { PIXIV_DIRECT_DOMAINS } from './PixivHosts';
+import { FANBOX_WEB_HOSTS } from '../fanbox/FanboxModels';
 import { NetworkMode, networkModeState } from './NetworkModeState';
 
 const logger = createLogger('WebDirect');
@@ -36,6 +38,150 @@ export function setPixivSchemeCallback(callback: ((url: string) => void) | null)
 
 /** 单次读取 WebView 请求体的块大小 */
 const BODY_CHUNK_SIZE = 65536;
+
+/**
+ * WebView 静态资源磁盘缓存（无代理环境登录页可达性的关键）：
+ * s.pximg.net 全部为内容哈希 URL（commons.<hash>.js 等），200 响应可永久缓存。
+ * 直连链路对 MB 级 JS 反复停滞（30s×3 轮换后失败），单次页面装配成功率低；
+ * 缓存让每次成功取回永久累积，重载/重进页面时已取回资源即时命中，直至装齐。
+ * 根目录由 EntryAbility 注入（.ts 层不可 import .ets 的 AppState）。
+ */
+const ASSET_CACHE_HOSTS: string[] = ['s.pximg.net'];
+const ASSET_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+
+let webAssetRoot: string = '';
+let webAssetDirReady: boolean = false;
+
+/** 注入应用文件目录（EntryAbility initAppEnvironment 调用） */
+export function setWebAssetRoot(filesDir: string): void {
+  webAssetRoot = `${filesDir}/webassets`;
+  webAssetDirReady = false;
+  logger.info(`web asset cache root: ${webAssetRoot}`);
+}
+
+function isCacheableAsset(url: string, method: string): boolean {
+  if (webAssetRoot === '' || method !== 'GET') {
+    return false;
+  }
+  return ASSET_CACHE_HOSTS.indexOf(extractHost(url)) >= 0;
+}
+
+/** URL → 确定性短文件名（FNV-1a，保留扩展名供 MIME 推断） */
+function assetCacheKey(url: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < url.length; i++) {
+    hash = (hash ^ url.charCodeAt(i)) * 16777619 % 4294967296;
+  }
+  const match = /\.([a-zA-Z0-9]{1,8})(?:\?|$)/.exec(url);
+  const ext = match !== null ? `.${match[1].toLowerCase()}` : '.bin';
+  return `${hash.toString(16)}${ext}`;
+}
+
+function mimeForUrl(url: string): string {
+  const match = /\.([a-zA-Z0-9]{1,8})(?:\?|$)/.exec(url);
+  const ext = match !== null ? match[1].toLowerCase() : '';
+  if (ext === 'css') {
+    return 'text/css';
+  }
+  if (ext === 'js' || ext === 'mjs') {
+    return 'application/javascript';
+  }
+  if (ext === 'json' || ext === 'map') {
+    return 'application/json';
+  }
+  if (ext === 'png') {
+    return 'image/png';
+  }
+  if (ext === 'jpg' || ext === 'jpeg') {
+    return 'image/jpeg';
+  }
+  if (ext === 'webp') {
+    return 'image/webp';
+  }
+  if (ext === 'gif') {
+    return 'image/gif';
+  }
+  if (ext === 'svg') {
+    return 'image/svg+xml';
+  }
+  if (ext === 'woff2') {
+    return 'font/woff2';
+  }
+  if (ext === 'woff') {
+    return 'font/woff';
+  }
+  if (ext === 'ttf') {
+    return 'font/ttf';
+  }
+  if (ext === 'wasm') {
+    return 'application/wasm';
+  }
+  return 'application/octet-stream';
+}
+
+async function ensureAssetDir(): Promise<boolean> {
+  if (webAssetRoot === '') {
+    return false;
+  }
+  if (webAssetDirReady) {
+    return true;
+  }
+  try {
+    if (!await fileIo.access(webAssetRoot)) {
+      await fileIo.mkdir(webAssetRoot, true);
+    }
+    webAssetDirReady = true;
+    return true;
+  } catch (e) {
+    logger.warn(`ensure web asset dir failed: ${JSON.stringify(e)}`);
+    return false;
+  }
+}
+
+async function readCachedAsset(url: string): Promise<ArrayBuffer | null> {
+  if (!await ensureAssetDir()) {
+    return null;
+  }
+  const path = `${webAssetRoot}/${assetCacheKey(url)}`;
+  try {
+    if (!await fileIo.access(path)) {
+      return null;
+    }
+    const file = await fileIo.open(path, fileIo.OpenMode.READ_ONLY);
+    try {
+      const stat = await fileIo.stat(file.fd);
+      const buf = new ArrayBuffer(stat.size);
+      await fileIo.read(file.fd, buf);
+      return buf;
+    } finally {
+      await fileIo.close(file);
+    }
+  } catch (e) {
+    logger.warn(`read cached asset failed: ${url}`);
+    return null;
+  }
+}
+
+/** 命中响应写盘（fire-and-forget，失败仅记日志不影响响应交付） */
+function writeCachedAsset(url: string, body: ArrayBuffer): void {
+  ensureAssetDir().then((ok: boolean): Promise<void> => {
+    if (!ok) {
+      return Promise.resolve();
+    }
+    const path = `${webAssetRoot}/${assetCacheKey(url)}`;
+    return fileIo.open(path, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC)
+      .then((file: fileIo.File): Promise<void> => {
+        return fileIo.write(file.fd, body).then((_written: number): Promise<void> => {
+          return fileIo.close(file);
+        });
+      })
+      .then((): void => {
+        logger.info(`asset cached: ${url} ${body.byteLength}B`);
+      });
+  }).catch((e: BusinessError): void => {
+    logger.warn(`write cached asset failed: ${url}: ${e.message}`);
+  });
+}
 
 /** 响应头透传排除名单：content-length 与实际回填字节可能不一致（防截断误判）+ 逐跳头 */
 const SKIP_RESPONSE_HEADERS: Set<string> = new Set<string>([
@@ -182,6 +328,24 @@ async function forwardToDirect(
 ): Promise<void> {
   const url = request.getRequestUrl();
   const method = request.getRequestMethod();
+  // 静态资源缓存命中：直接回填，不再走网络（无代理环境累积式装配登录页）
+  if (isCacheableAsset(url, method)) {
+    const cached = await readCachedAsset(url);
+    if (cached !== null) {
+      const cacheResp = new webview.WebSchemeHandlerResponse();
+      cacheResp.setStatus(200);
+      cacheResp.setMimeType(mimeForUrl(url));
+      try {
+        resourceHandler.didReceiveResponse(cacheResp);
+        resourceHandler.didReceiveResponseBody(cached);
+        resourceHandler.didFinish();
+        logger.info(`<< (asset cache) GET ${url} ${cached.byteLength}B`);
+      } catch (e) {
+        // handler 已失效（请求已被内核取消），忽略
+      }
+      return;
+    }
+  }
   const headers: Record<string, string> = {};
   for (const header of request.getHeader()) {
     headers[header.headerKey.toLowerCase()] = header.headerValue;
@@ -265,6 +429,11 @@ async function forwardToDirect(
       }
     }
     logger.info(`<< ${raw.status} ${method} ${url} ${raw.body.byteLength}B ${ctStr || ''}`);
+    // 静态资源 200 响应写盘累积（s.pximg.net 内容哈希 URL 永久缓存）
+    if (raw.status === 200 && isCacheableAsset(url, method)
+      && raw.body.byteLength > 0 && raw.body.byteLength <= ASSET_CACHE_MAX_BYTES) {
+      writeCachedAsset(url, raw.body);
+    }
     resourceHandler.didReceiveResponse(response);
     responseDelivered = true;
     try {
@@ -301,8 +470,17 @@ export function installWebSchemeHandler(controller: webview.WebviewController): 
     resourceHandler: webview.WebResourceHandler): boolean => {
     const url = request.getRequestUrl();
     const host = extractHost(url);
+    if (host === '') {
+      return false;
+    }
+    // FANBOX 网页/接口域：反应式接管（页面原生加载失败后由页面方安装 handler 再重载），
+    // 安装即接管——api 元数据 ECH 实测可达，post.info 拦非浏览器 TLS 时优雅降级
+    if (FANBOX_WEB_HOSTS.indexOf(host) >= 0) {
+      forwardToDirect(request, resourceHandler);
+      return true;
+    }
     // 非直连域名 / 标准模式：放行，走 WebView 默认网络栈
-    if (host === '' || PIXIV_DIRECT_DOMAINS.indexOf(host) < 0
+    if (PIXIV_DIRECT_DOMAINS.indexOf(host) < 0
       || networkModeState.getModeForHost(host) === NetworkMode.STANDARD) {
       return false;
     }

@@ -6,6 +6,7 @@ import { UrlUtils } from '../../common/utils/UrlUtils';
 import { PIXIV_DIRECT_DOMAINS, pixivHosts } from './PixivHosts';
 import { echRequest } from './EchDirect';
 import { NetworkMode, networkModeState } from './NetworkModeState';
+import { FANBOX_IMAGE_HOSTS, FANBOX_WEB_HOSTS } from '../fanbox/FanboxModels';
 
 const logger = createLogger('DirectHttp');
 
@@ -274,11 +275,17 @@ export class DirectHttpClient {
   }
 
   /**
-   * 拉取图片等二进制资源（i.pximg.net 需携带 Referer 防盗链）
+   * 拉取图片等二进制资源（i.pximg.net 需携带 Referer 防盗链）。
+   * 4xx/5xx 抛 HttpError，防止把错误页字节写进图片缓存（ECH 对
+   * downloads.fanbox.cc 返回 400 错误页曾被缓存成毒数据）。
    */
   async fetchBytes(url: string, referer: string = IMAGE_REFERER): Promise<ArrayBuffer> {
     const config: HttpConfig = { headers: { 'Referer': referer } };
     const raw = await this.doFetch('GET', url, undefined, config, 0);
+    if (raw.statusCode >= 400) {
+      throw new HttpError(`HTTP ${raw.statusCode} for ${url}`, String(raw.statusCode),
+        { status: raw.statusCode, data: undefined });
+    }
     return raw.body ? raw.body : new ArrayBuffer(0);
   }
 
@@ -600,6 +607,59 @@ export class DirectHttpClient {
         return await this.doEchFetch(method, fullUrl, headers, data, config);
       } catch (e) {
         logger.warn(`ech fetch failed on ${host}, fallback to sni-less: ${e}`);
+      }
+    }
+
+    // FANBOX 网页/接口域（www/api）：WebDirect 反应式接管后的转发目标
+    // （原生 WebView 栈不可达时才走此分支），应用代理 → ECH → 系统栈
+    if (FANBOX_WEB_HOSTS.includes(host)) {
+      const webProxy = networkModeState.proxyServer;
+      if (webProxy.length > 0) {
+        try {
+          const webProxyReq = new rcp.Request(fullUrl, method, headers as rcp.RequestHeaders, data);
+          const webProxyResp = await this.getProxySession(webProxy).fetch(webProxyReq);
+          const webProxyRaw = rcpToRaw(webProxyResp);
+          logger.info(`fanbox web proxy ${host}: HTTP ${webProxyRaw.statusCode}, ${webProxyRaw.body ? webProxyRaw.body.byteLength : 0}B`);
+          if (webProxyRaw.statusCode < 400) {
+            return webProxyRaw;
+          }
+        } catch (e) {
+          logger.warn(`fanbox web proxy fetch failed on ${host}, fallback to ech: ${e}`);
+        }
+      }
+      try {
+        const webResp = await this.doEchFetch(method, fullUrl, headers, data, config);
+        logger.info(`fanbox web ech ${host}: HTTP ${webResp.statusCode}, ${webResp.body ? webResp.body.byteLength : 0}B`);
+        return webResp;
+      } catch (e) {
+        logger.warn(`ech fetch failed on ${host}, fallback to system stack: ${e}`);
+      }
+    }
+
+    // FANBOX 图床：系统栈实测超时（fanbox 域系统栈不可依赖，Phase 1 结论）；
+    // 正文图四路取回中仅剩应用内代理可用（ECH 网关对 downloads.fanbox.cc 返回
+    // CF 边缘 400、页面内 fetch 被 CORS 拦截），代理与 WebView 同一出境链路
+    if (FANBOX_IMAGE_HOSTS.includes(host)) {
+      const proxy = networkModeState.proxyServer;
+      if (proxy.length > 0) {
+        try {
+          const proxyReq = new rcp.Request(fullUrl, method, headers as rcp.RequestHeaders, data);
+          const proxyResp = await this.getProxySession(proxy).fetch(proxyReq);
+          const proxyRaw = rcpToRaw(proxyResp);
+          logger.info(`fanbox proxy ${host}: HTTP ${proxyRaw.statusCode}, ${proxyRaw.body ? proxyRaw.body.byteLength : 0}B`);
+          if (proxyRaw.statusCode < 400) {
+            return proxyRaw;
+          }
+        } catch (e) {
+          logger.warn(`fanbox proxy fetch failed on ${host}, fallback to ech: ${e}`);
+        }
+      }
+      try {
+        const resp = await this.doEchFetch(method, fullUrl, headers, data, config);
+        logger.info(`fanbox ech ${host}: HTTP ${resp.statusCode}, ${resp.body ? resp.body.byteLength : 0}B`);
+        return resp;
+      } catch (e) {
+        logger.warn(`ech fetch failed on ${host}, fallback to system stack: ${e}`);
       }
     }
 
