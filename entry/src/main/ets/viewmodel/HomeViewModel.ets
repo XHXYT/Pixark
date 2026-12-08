@@ -13,6 +13,9 @@ import { FanboxPostItem, FanboxCreatorItem } from '../services/fanbox/FanboxMode
 
 const logger = createLogger('HomeViewModel')
 
+/** 小说模式推荐作者展示上限（从推荐小说作者中抽样，向插画模式 user/recommended 一页量级看齐） */
+const RECOMMENDED_AUTHOR_LIMIT = 30;
+
 /** FANBOX 首页轮播项：创作者 + 从其作品展示图中随机挑选的一张封面 */
 interface FanboxBannerItem {
   creator: FanboxCreatorItem;
@@ -408,6 +411,8 @@ class HomeViewModel implements IIllustSwiperProvider {
         const newNovels = data.novels || [];
         this.nextRecommendedNovelUrl = data.next_url || '';
         this.mergeAndLimitRecommendedNovels(newNovels);
+        // 翻页后从新到货小说的作者中补充推荐作者（增量，已展示的保持不动）
+        this.appendNovelAuthors(newNovels);
       } else {
         const data = await pixiv.getRecommended(undefined, this.nextRecommendedUrl);
         const newIllusts = data.illusts || [];
@@ -422,7 +427,7 @@ class HomeViewModel implements IIllustSwiperProvider {
   }
 
   /** 小说模式：从推荐小说的作者中随机抽取推荐作者（无独立小说作者推荐接口） */
-  private deriveNovelAuthors(novels: PixivNovel[], count: number = 10): PixivUser[] {
+  private deriveNovelAuthors(novels: PixivNovel[], count: number = RECOMMENDED_AUTHOR_LIMIT): PixivUser[] {
     // 按作者 ID 去重
     const uniqueMap = new Map<number, PixivUser>();
     novels.forEach(n => { if (n.user) uniqueMap.set(n.user.id, n.user); });
@@ -435,6 +440,32 @@ class HomeViewModel implements IIllustSwiperProvider {
       users[j] = temp;
     }
     return users.slice(0, count);
+  }
+
+  /** 小说模式翻页：从新到货小说的作者中增量补充推荐作者（已展示的保持不动，补满上限为止） */
+  private appendNovelAuthors(newNovels: PixivNovel[]): void {
+    const room: number = RECOMMENDED_AUTHOR_LIMIT - this.recommendedUsers.length;
+    if (room <= 0) {
+      return;
+    }
+    const shownIds = new Set<number>(this.recommendedUsers.map(u => u.id));
+    const uniqueMap = new Map<number, PixivUser>();
+    newNovels.forEach(n => {
+      if (n.user && !shownIds.has(n.user.id) && !uniqueMap.has(n.user.id)) {
+        uniqueMap.set(n.user.id, n.user);
+      }
+    });
+    const candidates: PixivUser[] = Array.from(uniqueMap.values());
+    // Fisher-Yates 洗牌后按剩余名额补充
+    for (let i = candidates.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const temp = candidates[i];
+      candidates[i] = candidates[j];
+      candidates[j] = temp;
+    }
+    if (candidates.length > 0) {
+      this.recommendedUsers = this.recommendedUsers.concat(candidates.slice(0, room));
+    }
   }
 
   // 小说合并去重（过滤屏蔽项）

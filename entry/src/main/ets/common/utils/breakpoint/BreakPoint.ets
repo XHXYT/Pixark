@@ -164,6 +164,16 @@ export const ListGutter = BreakpointFunction2D<number>({
   ['xl']: {['hsm']: 20, ['hmd']: 20, ['hlg']: 20},
 })
 
+/**推荐标签瓦片列间距（搜索页）*/
+export const TagGridColumnsGap = BreakpointFunction<number>({
+  ['sm']: 6, ['md']: 10, ['lg']: 12, ['xl']: 14
+})
+
+/**推荐标签瓦片行间距（搜索页）*/
+export const TagGridRowsGap = BreakpointFunction<number>({
+  ['sm']: 8, ['md']: 12, ['lg']: 14, ['xl']: 16
+})
+
 /**路由主页列表内边距*/
 export const NavigationListPadding = BreakpointFunction2D<number>({
   ['sm']: {['hsm']: 13, ['hmd']: 13, ['hlg']: 13},

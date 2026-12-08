@@ -132,6 +132,19 @@ jobs:
           name: harmony-app-debug
           path: build-artifacts
 
+      # 产物重命名：拼接应用名与版本号（entry-default-unsigned.hap → Pixark-1.2.3-unsigned.hap）
+      - name: Rename artifacts with app name and version
+        run: |
+          VERSION="${{ steps.release_info.outputs.version }}"
+          cd build-artifacts
+          find . -type f \( -name "*.hap" -o -name "*.app" -o -name "*.hsp" -o -name "*.har" \) | while read -r f; do
+            dir=$(dirname "$f")
+            base=$(basename "$f")
+            mv "$f" "$dir/Pixark-${VERSION}-${base#entry-default-}"
+          done
+          echo "===== Renamed artifacts ====="
+          find . -type f | sort
+
       # 创建 GitHub Release
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

@@ -1,5 +1,6 @@
 import { FanboxCreatorCard, FanboxCreatorRow } from '../../components/FanboxCards';
 import { PixState } from '../../entryability/AppState';
+import { ListColumnsTemplate } from '../../common/utils/breakpoint/BreakPoint';
 import { createLogger } from '../../common/utils/Logger';
 import { fanboxService, FanboxApiError } from '../../services/fanbox/FanboxService';
 import { FanboxCreatorItem, FanboxPlanItem } from '../../services/fanbox/FanboxModels';
@@ -116,14 +117,22 @@ struct FanboxFollowingList {
     }
     this.isRefreshing = true;
     this.loadFailed = false;
+    // 无 FANBOX 会话时 creator.listFollowing 返回 400（而非 401），先本地判定登录态
+    if (!fanboxService.hasSession()) {
+      this.needLogin = true;
+      this.creators = [];
+      this.initialLoaded = true;
+      this.isRefreshing = false;
+      return;
+    }
     try {
       this.creators = await fanboxService.listFollowing(50);
       this.needLogin = false;
       this.initialLoaded = true;
     } catch (e) {
       const err = e as FanboxApiError;
-      if (err.statusCode === 401) {
-        logger.warn('listFollowing 401, need login');
+      if (err.statusCode === 401 || err.statusCode === 400) {
+        logger.warn('listFollowing auth failed, need login');
         this.needLogin = true;
         this.initialLoaded = true;
       } else {
@@ -165,13 +174,16 @@ struct FanboxFollowingList {
       Refresh({ refreshing: this.isRefreshing }) {
         List({ space: 10 }) {
           if (this.creators.length === 0) {
-            ListItem() {
-              Text($r('app.string.fanbox_no_following'))
-                .fontSize(13)
-                .fontColor($r('sys.color.font_tertiary'))
-                .width('100%')
-                .textAlign(TextAlign.Center)
-                .margin({ top: 32 })
+            // ListItemGroup 在 lanes 多列模式下独占一行，空态文案不被挤进单列
+            ListItemGroup() {
+              ListItem() {
+                Text($r('app.string.fanbox_no_following'))
+                  .fontSize(13)
+                  .fontColor($r('sys.color.font_tertiary'))
+                  .width('100%')
+                  .textAlign(TextAlign.Center)
+                  .margin({ top: 32 })
+              }
             }
           }
           Repeat(this.creators)
@@ -197,6 +209,8 @@ struct FanboxFollowingList {
         .height('100%')
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
+        // 宽屏多列（手机 1 列；平板/窗口按断点增至 2-4 列），行优先排列
+        .lanes(ListColumnsTemplate(PixState.widthBp), 10)
         // 底部悬浮 Tab 栏（barOverlap）遮挡补偿
         .contentEndOffset(PixState.tabBarEndOffset)
         .padding({ left: 16, right: 16, top: 4, bottom: 16 })
@@ -298,13 +312,16 @@ struct FanboxPixivList {
       Refresh({ refreshing: this.isRefreshing }) {
         List({ space: 12 }) {
           if (this.creators.length === 0) {
-            ListItem() {
-              Text($r('app.string.fanbox_pixiv_following_empty'))
-                .fontSize(13)
-                .fontColor($r('sys.color.font_tertiary'))
-                .width('100%')
-                .textAlign(TextAlign.Center)
-                .margin({ top: 32 })
+            // ListItemGroup 在 lanes 多列模式下独占一行，空态文案不被挤进单列
+            ListItemGroup() {
+              ListItem() {
+                Text($r('app.string.fanbox_pixiv_following_empty'))
+                  .fontSize(13)
+                  .fontColor($r('sys.color.font_tertiary'))
+                  .width('100%')
+                  .textAlign(TextAlign.Center)
+                  .margin({ top: 32 })
+              }
             }
           }
           Repeat(this.creators)
@@ -330,6 +347,8 @@ struct FanboxPixivList {
         .cachedCount(2)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
+        // 宽屏多列（手机 1 列；平板/窗口按断点增至 2-4 列），行优先排列
+        .lanes(ListColumnsTemplate(PixState.widthBp), 12)
         // 底部悬浮 Tab 栏（barOverlap）遮挡补偿
         .contentEndOffset(PixState.tabBarEndOffset)
         .padding({ left: 16, right: 16, top: 4, bottom: 16 })
@@ -361,14 +380,22 @@ struct FanboxSupportingList {
     }
     this.isRefreshing = true;
     this.loadFailed = false;
+    // 无 FANBOX 会话时 listSupporting 返回非 401 错误，先本地判定登录态
+    if (!fanboxService.hasSession()) {
+      this.needLogin = true;
+      this.plans = [];
+      this.initialLoaded = true;
+      this.isRefreshing = false;
+      return;
+    }
     try {
       this.plans = await fanboxService.listSupporting();
       this.needLogin = false;
       this.initialLoaded = true;
     } catch (e) {
       const err = e as FanboxApiError;
-      if (err.statusCode === 401) {
-        logger.warn('listSupporting 401, need login');
+      if (err.statusCode === 401 || err.statusCode === 400) {
+        logger.warn('listSupporting auth failed, need login');
         this.needLogin = true;
         this.initialLoaded = true;
       } else {
@@ -417,13 +444,16 @@ struct FanboxSupportingList {
       Refresh({ refreshing: this.isRefreshing }) {
         List({ space: 10 }) {
           if (this.plans.length === 0) {
-            ListItem() {
-              Text($r('app.string.fanbox_no_sponsoring'))
-                .fontSize(13)
-                .fontColor($r('sys.color.font_tertiary'))
-                .width('100%')
-                .textAlign(TextAlign.Center)
-                .margin({ top: 32 })
+            // ListItemGroup 在 lanes 多列模式下独占一行，空态文案不被挤进单列
+            ListItemGroup() {
+              ListItem() {
+                Text($r('app.string.fanbox_no_sponsoring'))
+                  .fontSize(13)
+                  .fontColor($r('sys.color.font_tertiary'))
+                  .width('100%')
+                  .textAlign(TextAlign.Center)
+                  .margin({ top: 32 })
+              }
             }
           }
           Repeat(this.plans)
@@ -449,6 +479,8 @@ struct FanboxSupportingList {
         .height('100%')
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
+        // 宽屏多列（手机 1 列；平板/窗口按断点增至 2-4 列），行优先排列
+        .lanes(ListColumnsTemplate(PixState.widthBp), 10)
         // 底部悬浮 Tab 栏（barOverlap）遮挡补偿
         .contentEndOffset(PixState.tabBarEndOffset)
         .padding({ left: 16, right: 16, top: 4, bottom: 16 })

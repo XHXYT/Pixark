@@ -1,6 +1,7 @@
 import { createLogger } from '../../common/utils/Logger';
 import { NaviContainer } from '../../components/NaviContainer';
 import { PixState } from '../../entryability/AppState';
+import { ListColumnsTemplate } from '../../common/utils/breakpoint/BreakPoint';
 import { FanboxPostCard } from '../../components/FanboxCards';
 import { PixivImageComponent } from '../../components/PixivImage';
 import { fanboxService } from '../../services/fanbox/FanboxService';
@@ -123,16 +124,21 @@ struct FanboxPlanDetailPageComponent {
   Content() {
     Refresh({ refreshing: this.isRefreshing }) {
       List({ space: 12 }) {
-        ListItem() {
-          this.PlanHeader()
+        // ListItemGroup 在 lanes 多列模式下独占一行，头部/计数/底部状态不被挤进单列
+        ListItemGroup() {
+          ListItem() {
+            this.PlanHeader()
+          }
         }
         if (this.planPosts.length > 0) {
-          ListItem() {
-            Text($r('app.string.fanbox_plan_posts_count', this.planPosts.length))
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('sys.color.font_secondary'))
-              .width('100%')
+          ListItemGroup() {
+            ListItem() {
+              Text($r('app.string.fanbox_plan_posts_count', this.planPosts.length))
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('sys.color.font_secondary'))
+                .width('100%')
+            }
           }
         }
         Repeat(this.planPosts)
@@ -154,8 +160,10 @@ struct FanboxPlanDetailPageComponent {
           .key((post: FanboxPostItem) => post.id)
           .virtualScroll()
         if (this.isLoadingMore || !this.hasMore || this.loadFailed || this.planPosts.length === 0) {
-          ListItem() {
-            this.FooterState()
+          ListItemGroup() {
+            ListItem() {
+              this.FooterState()
+            }
           }
         }
       }
@@ -164,6 +172,8 @@ struct FanboxPlanDetailPageComponent {
       .cachedCount(2)
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
+      // 宽屏多列（手机 1 列；平板/窗口按断点增至 2-4 列），行优先排列
+      .lanes(ListColumnsTemplate(PixState.widthBp), 12)
       .contentEndOffset(PixState.bottomRectHeight)
       .onReachEnd(() => {
         this.loadNextBatch();

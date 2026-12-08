@@ -4,6 +4,7 @@ import { SymbolGlyphModifier } from '@kit.ArkUI';
 import { PixivImageComponent } from '../../components/PixivImage';
 import { FanboxPostCard, fanboxCategoryLabel } from '../../components/FanboxCards';
 import { PixState } from '../../entryability/AppState';
+import { ListColumnsTemplate } from '../../common/utils/breakpoint/BreakPoint';
 import { createLogger } from '../../common/utils/Logger';
 import { toastUtil } from '../../common/utils/ToastUtils';
 import { JumpUtil } from '../../common/utils/JumpUtils';
@@ -714,44 +715,51 @@ struct FanboxCreatorPageComponent {
     Refresh({ refreshing: this.isRefreshing }) {
       List({ space: 12 }) {
         if (this.postsState === 'loading') {
-          ListItem() {
-            Column({ space: 12 }) {
-              LoadingProgress()
-                .width(28)
-                .height(28)
-                .color($r('sys.color.font_secondary'))
+          // ListItemGroup 在 lanes 多列模式下独占一行，状态视图不被挤进单列
+          ListItemGroup() {
+            ListItem() {
+              Column({ space: 12 }) {
+                LoadingProgress()
+                  .width(28)
+                  .height(28)
+                  .color($r('sys.color.font_secondary'))
+              }
+              .width('100%')
+              .padding({ top: 32, bottom: 32 })
+              .justifyContent(FlexAlign.Center)
             }
-            .width('100%')
-            .padding({ top: 32, bottom: 32 })
-            .justifyContent(FlexAlign.Center)
           }
         } else if (this.postsState === 'failed') {
-          ListItem() {
-            Column({ space: 10 }) {
-              Text($r('app.string.load_failed_check_network'))
-                .fontSize(12)
-                .fontColor($r('sys.color.font_tertiary'))
-              Button($r('app.string.retry'))
-                .fontSize(14)
-                .height(34)
-                .onClick(() => {
-                  this.loadFirstPosts()
-                })
+          ListItemGroup() {
+            ListItem() {
+              Column({ space: 10 }) {
+                Text($r('app.string.load_failed_check_network'))
+                  .fontSize(12)
+                  .fontColor($r('sys.color.font_tertiary'))
+                Button($r('app.string.retry'))
+                  .fontSize(14)
+                  .height(34)
+                  .onClick(() => {
+                    this.loadFirstPosts()
+                  })
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+              .padding(16)
+              .borderRadius(16)
+              .backgroundColor($r('sys.color.background_secondary'))
             }
-            .width('100%')
-            .alignItems(HorizontalAlign.Start)
-            .padding(16)
-            .borderRadius(16)
-            .backgroundColor($r('sys.color.background_secondary'))
           }
         } else if (this.postsState === 'empty') {
-          ListItem() {
-            Text($r('app.string.fanbox_no_public_posts'))
-              .fontSize(13)
-              .fontColor($r('sys.color.font_tertiary'))
-              .width('100%')
-              .textAlign(TextAlign.Center)
-              .margin({ top: 32, bottom: 32 })
+          ListItemGroup() {
+            ListItem() {
+              Text($r('app.string.fanbox_no_public_posts'))
+                .fontSize(13)
+                .fontColor($r('sys.color.font_tertiary'))
+                .width('100%')
+                .textAlign(TextAlign.Center)
+                .margin({ top: 32, bottom: 32 })
+            }
           }
         }
 
@@ -770,18 +778,20 @@ struct FanboxCreatorPageComponent {
           // 投稿分页累积场景必须懒加载（缺省全量渲染）；卡片无本地状态，默认节点复用安全
           .virtualScroll()
 
-        ListItem() {
-          if (this.isLoadingMore) {
-            LoadingProgress()
-              .width(24)
-              .height(24)
-              .color($r('sys.color.font_secondary'))
-              .margin({ top: 12, bottom: 20 })
-          } else if (this.posts.length > 0 && this.nextPageIndex >= this.pageUrls.length) {
-            Text($r('app.string.no_more'))
-              .fontSize(12)
-              .fontColor($r('sys.color.font_tertiary'))
-              .margin({ top: 12, bottom: 20 })
+        ListItemGroup() {
+          ListItem() {
+            if (this.isLoadingMore) {
+              LoadingProgress()
+                .width(24)
+                .height(24)
+                .color($r('sys.color.font_secondary'))
+                .margin({ top: 12, bottom: 20 })
+            } else if (this.posts.length > 0 && this.nextPageIndex >= this.pageUrls.length) {
+              Text($r('app.string.no_more'))
+                .fontSize(12)
+                .fontColor($r('sys.color.font_tertiary'))
+                .margin({ top: 12, bottom: 20 })
+            }
           }
         }
       }
@@ -790,6 +800,8 @@ struct FanboxCreatorPageComponent {
       .cachedCount(2)
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
+      // 宽屏多列（手机 1 列；平板/窗口按断点增至 2-4 列），行优先排列
+      .lanes(ListColumnsTemplate(PixState.widthBp), 12)
       .nestedScroll(this.nestedScrollOptions)
       .onReachEnd(() => {
         this.loadMorePosts()
@@ -838,22 +850,21 @@ struct FanboxCreatorPageComponent {
       .height('100%')
       .justifyContent(FlexAlign.Center)
     } else {
-      Scroll() {
-        Column({ space: 10 }) {
-          ForEach(this.plans, (plan: FanboxPlanItem) => {
+      List({ space: 10 }) {
+        ForEach(this.plans, (plan: FanboxPlanItem) => {
+          ListItem() {
             this.PlanCard(plan)
-          }, (plan: FanboxPlanItem) => plan.planId)
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-        .padding({ left: 16, right: 16, top: 8, bottom: 24 })
+          }
+        }, (plan: FanboxPlanItem) => plan.planId)
       }
       .width('100%')
       .height('100%')
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
+      // 宽屏多列（手机 1 列；平板/窗口按断点增至 2-4 列），行优先排列
+      .lanes(ListColumnsTemplate(PixState.widthBp), 10)
       .nestedScroll(this.nestedScrollOptions)
-      .align(Alignment.TopStart)
+      .padding({ left: 16, right: 16, top: 8, bottom: 24 })
     }
   }
 
@@ -980,48 +991,56 @@ struct FanboxCreatorPageComponent {
         .justifyContent(FlexAlign.Center)
       }
     } else {
-      Scroll() {
-        Column({ space: 10 }) {
-          Row({ space: 8 }) {
-            Text(this.shop.accountName.length > 0 ? this.shop.accountName : $r('app.string.fanbox_booth_shop'))
-              .fontSize(15)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('sys.color.font_primary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-            Text($r('app.string.fanbox_shop_total', this.shop.totalCount))
-              .fontSize(12)
-              .fontColor($r('sys.color.font_tertiary'))
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-
-          ForEach(this.shop.items, (item: FanboxBoothItem) => {
-            this.BoothItemRow(item)
-          }, (item: FanboxBoothItem) => item.id)
-
-          Button($r('app.string.fanbox_view_on_booth'))
-            .fontSize(14)
-            .height(38)
+      List({ space: 10 }) {
+        // ListItemGroup 在 lanes 多列模式下独占一行：店铺信息行与底部按钮横跨整行
+        ListItemGroup() {
+          ListItem() {
+            Row({ space: 8 }) {
+              Text(this.shop.accountName.length > 0 ? this.shop.accountName : $r('app.string.fanbox_booth_shop'))
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('sys.color.font_primary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              Text($r('app.string.fanbox_shop_total', this.shop.totalCount))
+                .fontSize(12)
+                .fontColor($r('sys.color.font_tertiary'))
+            }
             .width('100%')
-            .margin({ top: 4 })
-            .onClick(() => {
-              if (this.shop !== null && this.shop.shopUrl.length > 0) {
-                JumpUtil.goToWeb(this.shop.shopUrl);
-              }
-            })
+            .alignItems(VerticalAlign.Center)
+          }
         }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-        .padding({ left: 16, right: 16, top: 8, bottom: 24 })
+
+        ForEach(this.shop.items, (item: FanboxBoothItem) => {
+          ListItem() {
+            this.BoothItemRow(item)
+          }
+        }, (item: FanboxBoothItem) => item.id)
+
+        ListItemGroup() {
+          ListItem() {
+            Button($r('app.string.fanbox_view_on_booth'))
+              .fontSize(14)
+              .height(38)
+              .width('100%')
+              .margin({ top: 4 })
+              .onClick(() => {
+                if (this.shop !== null && this.shop.shopUrl.length > 0) {
+                  JumpUtil.goToWeb(this.shop.shopUrl);
+                }
+              })
+          }
+        }
       }
       .width('100%')
       .height('100%')
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
+      // 宽屏多列（手机 1 列；平板/窗口按断点增至 2-4 列），行优先排列
+      .lanes(ListColumnsTemplate(PixState.widthBp), 10)
       .nestedScroll(this.nestedScrollOptions)
-      .align(Alignment.TopStart)
+      .padding({ left: 16, right: 16, top: 8, bottom: 24 })
     }
   }
 

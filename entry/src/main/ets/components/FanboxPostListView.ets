@@ -1,4 +1,5 @@
 import { PixState } from '../entryability/AppState'
+import { ListColumnsTemplate } from '../common/utils/breakpoint/BreakPoint'
 import { FanboxPostCard } from './FanboxCards'
 import { FanboxPostItem } from '../services/fanbox/FanboxModels'
 
@@ -44,19 +45,23 @@ export struct FanboxPostListView {
         .key((post: FanboxPostItem) => post.id)
         // 无限翻页累积场景必须懒加载（缺省全量渲染）；卡片无本地状态，默认节点复用安全
         .virtualScroll()
+      // 宽屏多列（手机 1 列；平板/窗口按断点增至 2-4 列），行优先排列
       if (this.isLoadingMore || !this.hasMore) {
-        ListItem() {
-          if (this.isLoadingMore) {
-            LoadingProgress()
-              .width(24)
-              .height(24)
-              .color($r('sys.color.font_secondary'))
-              .margin({ top: 4, bottom: 12 })
-          } else {
-            Text($r('app.string.no_more'))
-              .fontSize(12)
-              .fontColor($r('sys.color.font_tertiary'))
-              .margin({ top: 4, bottom: 12 })
+        // ListItemGroup 在 lanes 多列模式下独占一行，避免底部状态被挤进单列
+        ListItemGroup() {
+          ListItem() {
+            if (this.isLoadingMore) {
+              LoadingProgress()
+                .width(24)
+                .height(24)
+                .color($r('sys.color.font_secondary'))
+                .margin({ top: 4, bottom: 12 })
+            } else {
+              Text($r('app.string.no_more'))
+                .fontSize(12)
+                .fontColor($r('sys.color.font_tertiary'))
+                .margin({ top: 4, bottom: 12 })
+            }
           }
         }
       }
@@ -66,6 +71,7 @@ export struct FanboxPostListView {
     .cachedCount(2)
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
+    .lanes(ListColumnsTemplate(PixState.widthBp), 12)
     .contentEndOffset(PixState.bottomRectHeight + this.contentEndOffset)
     .nestedScroll(this.nestedScroll)
     .onReachEnd(() => {

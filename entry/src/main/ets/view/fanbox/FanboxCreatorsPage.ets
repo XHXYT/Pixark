@@ -1,5 +1,6 @@
 import { FanboxCreatorCard } from '../../components/FanboxCards';
 import { PixState } from '../../entryability/AppState';
+import { ListColumnsTemplate } from '../../common/utils/breakpoint/BreakPoint';
 import { createLogger } from '../../common/utils/Logger';
 import { fanboxService, FanboxApiError } from '../../services/fanbox/FanboxService';
 import { FanboxCreatorItem } from '../../services/fanbox/FanboxModels';
@@ -94,6 +95,8 @@ export struct FanboxCreatorsTab {
         .cachedCount(2)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
+        // 宽屏多列（手机 1 列；平板/窗口按断点增至 2-4 列），行优先排列
+        .lanes(ListColumnsTemplate(PixState.widthBp), 12)
         // 底部悬浮 Tab 栏（barOverlap）遮挡补偿
         .contentEndOffset(PixState.tabBarEndOffset)
         .padding({ left: 16, right: 16, top: 4, bottom: 16 })

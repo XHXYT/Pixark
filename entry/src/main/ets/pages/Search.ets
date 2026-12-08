@@ -1,7 +1,7 @@
 import { PixivImageComponent } from "../components/PixivImage";
 import { PixState } from "../entryability/AppState";
 import { PixivTrendingTag } from "../services/PixivTypes";
-import { GridColumnsTemplate } from "../common/utils/breakpoint/BreakPoint";
+import { GridColumnsTemplate, TagGridColumnsGap, TagGridRowsGap } from "../common/utils/breakpoint/BreakPoint";
 import { toastUtil } from "../common/utils/ToastUtils";
 import { searchVM } from "../viewmodel/SearchViewModel";
 import { curves } from "@kit.ArkUI";
@@ -209,6 +209,8 @@ export struct SearchContent {
                           .justifyContent(FlexAlign.Center)
                           .borderRadius(12)
                           .backgroundColor($r('sys.color.comp_background_tertiary'))
+                          // 与封面瓦片同款立体阴影（needMask 遮罩层带出的 offset 6 + radius 12）
+                          .shadow({ radius: 12, color: $r('app.color.image_shadow_color'), offsetX: 6, offsetY: 6 })
                           .padding({ left: 8, right: 8 })
                         }
                       }
@@ -229,8 +231,8 @@ export struct SearchContent {
                 .nestedScroll(searchVM.nestedScrollOptions)
                 .contentEndOffset((PixState.TabBarVertical ? 125 : 160) + PixState.bottomRectHeight)
                 .columnsTemplate(GridColumnsTemplate(PixState.widthBp))
-                .columnsGap(6)
-                .rowsGap(8)
+                .columnsGap(TagGridColumnsGap(PixState.widthBp))
+                .rowsGap(TagGridRowsGap(PixState.widthBp))
                 // 瓦片阴影（offset 6 + 模糊 12）需画过瓦片右缘：页边距转为 Grid 内部右 padding，
                 // 让 Grid viewport 延伸到屏幕右缘，阴影画进留白、由屏幕边缘兜底裁剪（同 WaterFlowView 方案）
                 .padding({ right: PixState.PageMarginValue })
@@ -291,8 +293,8 @@ export struct SearchContent {
                 .nestedScroll(searchVM.nestedScrollOptions)
                 .contentEndOffset((PixState.TabBarVertical ? 125 : 160) + PixState.bottomRectHeight)
                 .columnsTemplate(GridColumnsTemplate(PixState.widthBp))
-                .columnsGap(6)
-                .rowsGap(8)
+                .columnsGap(TagGridColumnsGap(PixState.widthBp))
+                .rowsGap(TagGridRowsGap(PixState.widthBp))
                 // 瓦片阴影（offset 6 + 模糊 12）需画过瓦片右缘：页边距转为 Grid 内部右 padding，
                 // 让 Grid viewport 延伸到屏幕右缘，阴影画进留白、由屏幕边缘兜底裁剪（同 WaterFlowView 方案）
                 .padding({ right: PixState.PageMarginValue })

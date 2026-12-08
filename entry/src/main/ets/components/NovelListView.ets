@@ -1,6 +1,8 @@
 import { PixivNovel, PixivTag } from '../services/PixivTypes'
 import { PixivImageComponent } from './PixivImage'
 import { PixState } from '../entryability/AppState'
+import { ListColumnsTemplate } from '../common/utils/breakpoint/BreakPoint'
+import { LengthMetrics } from '@kit.ArkUI'
 import { NovelDetailParams } from '../common/entity/DetailEntity'
 import { batchSelect } from './BatchSelect'
 
@@ -45,6 +47,8 @@ export struct NovelListView {
     .layoutWeight(1)
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
+    // 宽屏多列（手机 1 列；平板/窗口按断点增至 2-4 列），行优先排列
+    .lanes(ListColumnsTemplate(PixState.widthBp), 12)
     .nestedScroll(this.nestedScroll)
     .contentEndOffset(PixState.bottomRectHeight + this.contentEndOffset)
     .padding({ left: PixState.PageMarginValue, right: PixState.PageMarginValue })
@@ -76,9 +80,12 @@ export struct NovelListView {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%') // 强制占满父容器宽度，防止长标题撑开列
 
-        // 标签 (取前几个展示)
+        // 标签 (取前几个展示)；Flex 换行：多列窄卡下放不下时折行而非溢出
         if (novel.tags && novel.tags.length > 0) {
-          Row({ space: 4 }) {
+          Flex({
+            wrap: FlexWrap.Wrap,
+            space: { main: LengthMetrics.vp(4), cross: LengthMetrics.vp(4) }
+          }) {
             ForEach(novel.tags.slice(0, 4), (tag: PixivTag) => {
               Text(`#${tag.name}`)
                 .fontSize(11)

@@ -1,6 +1,7 @@
 import { NaviContainer } from '../../components/NaviContainer';
 import { FanboxPostCard } from '../../components/FanboxCards';
 import { PixState } from '../../entryability/AppState';
+import { ListColumnsTemplate } from '../../common/utils/breakpoint/BreakPoint';
 import { createLogger } from '../../common/utils/Logger';
 import { fanboxService, FanboxApiError } from '../../services/fanbox/FanboxService';
 import { FanboxPostItem } from '../../services/fanbox/FanboxModels';
@@ -154,16 +155,19 @@ struct FanboxTaggedPageComponent {
             .virtualScroll()
 
           if (this.isLoadingMore) {
-            ListItem() {
-              Row() {
-                LoadingProgress()
-                  .width(20)
-                  .height(20)
-                  .color($r('sys.color.font_secondary'))
+            // ListItemGroup 在 lanes 多列模式下独占一行，避免加载状态被挤进单列
+            ListItemGroup() {
+              ListItem() {
+                Row() {
+                  LoadingProgress()
+                    .width(20)
+                    .height(20)
+                    .color($r('sys.color.font_secondary'))
+                }
+                .width('100%')
+                .justifyContent(FlexAlign.Center)
+                .padding({ top: 4, bottom: 4 })
               }
-              .width('100%')
-              .justifyContent(FlexAlign.Center)
-              .padding({ top: 4, bottom: 4 })
             }
           }
         }
@@ -172,6 +176,8 @@ struct FanboxTaggedPageComponent {
         .cachedCount(2)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
+        // 宽屏多列（手机 1 列；平板/窗口按断点增至 2-4 列），行优先排列
+        .lanes(ListColumnsTemplate(PixState.widthBp), 12)
         .onReachEnd(() => {
           this.loadMore();
         })
