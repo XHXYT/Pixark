@@ -28,7 +28,7 @@ class KVdbUtil {
     try {
       this.kvManager = distributedKVStore.createKVManager(kvManagerConfig);
       console.info('Succeeded in creating KVManager.');
-      this.getKVStore()
+      await this.getKVStore()
     } catch (e) {
       const error = e as BusinessError;
       console.error(`Failed to create KVManager. Code:${error.code},message:${error.message}`);
@@ -555,18 +555,63 @@ class KVdbUtil {
 
   /**
    * 订阅数据变更
+   * @param type 订阅类型（本地/远端/全部）
    * @param callback 数据变更时的回调函数
    */
-  subscribeDataChange(callback: (data: any) => void): void {
+  subscribeDataChange(
+    type: distributedKVStore.SubscribeType,
+    callback: (data: distributedKVStore.ChangeNotification) => void
+  ): void {
     if (!this.kvStore) {
       throw new Error('KVStore is not initialized. Call getKVStore first.');
     }
     try {
-      this.kvStore!.on('dataChange', distributedKVStore.SubscribeType.SUBSCRIBE_TYPE_ALL, callback);
-      console.info('Succeeded in subscribing to data changes.');
+      this.kvStore!.on('dataChange', type, callback);
+      console.info(`Succeeded in subscribing to data changes (type=${type}).`);
     } catch (e) {
       const error = e as BusinessError;
       console.error(`Failed to subscribe to data changes. Code:${error.code},message:${error.message}`);
+      throw error;
+    }
+  }
+
+  /**
+   * 手动触发端端同步（autoSync 仅跨设备 Call 场景生效，普通同步需手动调用）
+   * @param deviceIds 目标设备 networkId 列表（deviceManager.getAvailableDeviceListSync 获取）
+   * @param mode 同步模式
+   * @param delayMs 同步允许的延迟毫秒数
+   */
+  sync(deviceIds: string[], mode: distributedKVStore.SyncMode, delayMs?: number): void {
+    if (!this.kvStore) {
+      throw new Error('KVStore is not initialized. Call getKVStore first.');
+    }
+    if (deviceIds.length === 0) {
+      return;
+    }
+    try {
+      this.kvStore!.sync(deviceIds, mode, delayMs);
+      console.info(`KVdbUtil #sync triggered (mode=${mode}, devices=${deviceIds.length}).`);
+    } catch (e) {
+      const error = e as BusinessError;
+      console.error(`Failed to sync. Code:${error.code},message:${error.message}`);
+      throw error;
+    }
+  }
+
+  /**
+   * 订阅跨设备同步完成事件
+   * @param callback 回调，参数为 [目标设备 networkId, 同步结果码] 数组（结果码 0 为成功）
+   */
+  onSyncComplete(callback: (results: Array<[string, number]>) => void): void {
+    if (!this.kvStore) {
+      throw new Error('KVStore is not initialized. Call getKVStore first.');
+    }
+    try {
+      this.kvStore!.on('syncComplete', callback);
+      console.info('Succeeded in subscribing to syncComplete.');
+    } catch (e) {
+      const error = e as BusinessError;
+      console.error(`Failed to subscribe to syncComplete. Code:${error.code},message:${error.message}`);
       throw error;
     }
   }

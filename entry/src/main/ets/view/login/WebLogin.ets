@@ -4,7 +4,7 @@ import { buffer, util } from '@kit.ArkTS';
 import { PixState } from "../../entryability/AppState";
 import { createLogger } from "../../common/utils/Logger";
 import { toastUtil } from "../../common/utils/ToastUtils";
-import { kvDbUtil } from "../../common/utils/KVdbUtil";
+import { accountState } from "../../services/AccountState";
 import { EventHub, EventKey } from "../../common/utils/EventHub";
 import { BusinessError } from "@kit.BasicServicesKit";
 import { NaviContainer } from "../../components/NaviContainer";
@@ -247,15 +247,8 @@ struct WebLoginPageComponent {
       // 登录成功后的标准处理
       PixState.isLoggedIn = true;
 
-      // 多账号持久化：获取所有账号和当前激活账号
-      const allAccounts = pixiv.getAllAccounts();
-      const activeAccount = pixiv.getActiveAccount();
-
-      await kvDbUtil.putData('pixiv_accounts', JSON.stringify(allAccounts));
-      if (activeAccount) {
-        await kvDbUtil.putData('active_user_id', activeAccount.userId);
-      }
-      await kvDbUtil.putData('auto_login', '1');
+      // 多账号持久化 + 恢复自动登录（本机状态存首选项，注册表 union 落盘）
+      await accountState.persistLoginState();
 
       // 发送获取数据事件
       EventHub.sendEvent(EventKey.FetchData);

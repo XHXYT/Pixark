@@ -8,7 +8,9 @@ import { ColorUtils } from "../../common/utils/ColorUtils"
 import { SettingsUtils } from "../../common/utils/SettingsUtils"
 import { toastUtil } from "../../common/utils/ToastUtils"
 import { CustomListItem } from "../../components/CusItemBuilder"
-import { NaviContainer } from "../../components/NaviContainer"
+import { ContinuationUtil } from "../../common/utils/ContinuationUtil"
+import { accountSync } from "../../services/AccountSync"
+import { NaviContainer, SheetRouteParam } from "../../components/NaviContainer"
 import { PixState } from "../../entryability/AppState"
 import { HSBColorPicker, HSBColorPickerLayout, formatHex } from '@keke/color-picker'
 import { ConfigurationConstant } from '@kit.AbilityKit'
@@ -39,7 +41,9 @@ export function UserSettingsBuilder() {
 }
 
 @ComponentV2
-struct UserSettings {
+export struct UserSettings {
+  /** 嵌入半模态（登录页设置）时隐藏内部标题栏，由外层 sheet 标题承担 */
+  @Param hideTitleBar: boolean = false
   private pageStack: NavPathStack = new NavPathStack()
   /** 主题色半模态页开关 */
   @Local showThemeSheet: boolean = false
@@ -111,6 +115,34 @@ struct UserSettings {
         id: 'network_settings',
         onChange: () => {
           this.pushTo('network_settings')
+        }
+      }),
+      new CustomItemInfo({
+        symbol: $r('sys.symbol.arrow_2_circlepath'),
+        title: $r('app.string.app_continuation'),
+        subtitle: $r('app.string.app_continuation_sub'),
+        type: ItemActionType.TOGGLE,
+        id: 'app_continuation',
+        value: appSettings.app_continuation,
+        onChange: (value) => {
+          appSettings.app_continuation = value as boolean
+          appSettings.save()
+          ContinuationUtil.refreshContinueState()
+        }
+      }),
+      new CustomItemInfo({
+        symbol: $r('sys.symbol.dot_radiowaves_left_and_right'),
+        title: $r('app.string.account_sync'),
+        subtitle: $r('app.string.account_sync_sub'),
+        type: ItemActionType.TOGGLE,
+        id: 'account_sync',
+        value: appSettings.account_sync,
+        onChange: (value) => {
+          appSettings.account_sync = value as boolean
+          appSettings.save()
+          if (appSettings.account_sync) {
+            accountSync.onEnabled()
+          }
         }
       }),
       // 浏览与展示
@@ -377,19 +409,31 @@ struct UserSettings {
   }
 
   build() {
-    NaviContainer({
-      title: $r('app.string.preference'),
-      content: () => {
+    if (this.hideTitleBar) {
+      // 嵌入半模态：不包 NaviContainer，内容背景透明透出半模态默认背板（随深浅色自适应）；
+      // 自带 Navigation 路由栈，二级页（网络/保存格式等）在 sheet 内部打开
+      Navigation(this.pageStack) {
         this.Content()
-      },
-      onReady: (ctx) => {
-        this.pageStack = ctx.pathStack
-      },
-      onBackPressed: () => {
-        return false
-      },
-      onNaviDisAppear: () => {}
-    })
+      }
+      .mode(NavigationMode.Stack)
+      .hideTitleBar(true)
+      .width('100%')
+      .height('100%')
+    } else {
+      NaviContainer({
+        title: $r('app.string.preference'),
+        content: () => {
+          this.Content()
+        },
+        onReady: (ctx) => {
+          this.pageStack = ctx.pathStack
+        },
+        onBackPressed: () => {
+          return false
+        },
+        onNaviDisAppear: () => {}
+      })
+    }
   }
 
   @Builder
@@ -610,8 +654,9 @@ struct UserSettings {
    * 路由跳转辅助函数
    */
   pushTo(name: string, params?: Object) {
-    if (PixState.widthBp > 1) {
-      this.pageStack.pushPathByName(name, params, true);
+    // 嵌入半模态时不分断点，统一走 sheet 内部路由栈；携带参数让目标页根背景与主界面同款并取消顶部避让
+    if (this.hideTitleBar || PixState.widthBp > 1) {
+      this.pageStack.pushPathByName(name, this.hideTitleBar ? new SheetRouteParam() : params, true);
     } else {
       PixState.pushPage(name, params, true);
     }

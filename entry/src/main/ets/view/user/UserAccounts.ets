@@ -3,7 +3,7 @@ import { SymbolGlyphModifier } from "@kit.ArkUI";
 import { AccountContext } from "../../services/PixivTypes";
 import { PixivImageComponent } from "../../components/PixivImage";
 import { pixiv } from '../../services/PixivService';
-import { kvDbUtil } from '../../common/utils/KVdbUtil';
+import { accountState } from '../../services/AccountState';
 import { PixState } from "../../entryability/AppState";
 import { EventHub, EventKey } from "../../common/utils/EventHub";
 
@@ -60,8 +60,8 @@ struct UserAccounts {
             // 立即更新全局状态 (UI 响应刷新)
             PixState.currentUser = pixiv.getCurrentUser();
             PixState.isLoggedIn = true;
-            // 持久化当前的选择
-            await kvDbUtil.putData('active_user_id', item.userId);
+            // 持久化当前的选择（本机首选项，不跨设备同步）
+            await accountState.setActiveUserId(item.userId);
             // 发出全局刷新事件 (EntryAbility 会接收并重置所有 VM)
             EventHub.sendEvent(EventKey.FetchData);
             // 返回主页
@@ -146,9 +146,8 @@ struct UserAccounts {
       await Promise.all(promises);
       // 强制刷新 UI
       this.users = [...this.users];
-      // 持久化更新到本地数据库
-      const allAccounts = pixiv.getAllAccounts();
-      await kvDbUtil.putData('pixiv_accounts', JSON.stringify(allAccounts));
+      // 持久化更新到注册表（union 合并，本机状态不参与同步）
+      await accountState.persistAccounts();
 
       this.isLoading = false;
     }

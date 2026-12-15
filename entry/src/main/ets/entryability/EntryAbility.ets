@@ -28,6 +28,9 @@ import { imageCache } from '../services/direct/ImageCache';
 import { setWebAssetRoot } from '../services/direct/WebDirect';
 import { muteFilter } from '../services/MuteFilter';
 import { bookTagStore } from '../services/BookTagStore';
+import { ContinuationPayload, ContinuationUtil } from '../common/utils/ContinuationUtil';
+import { accountSync } from '../services/AccountSync';
+import { accountState } from '../services/AccountState';
 
 const logger = createLogger('EntryAbility')
 const BREAKPOINT_RATIO_LANDSCAPE = 0.79;
@@ -45,12 +48,58 @@ export default class EntryAbility extends UIAbility {
 
   // --- 生命周期 ---
   async onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): Promise<void> {
+    // 应用接续：任务默认可接续，启动时先声明不可接续（仅详情页显示时经 enterContinuable 打开）
+    this.context.setMissionContinueState(AbilityConstant.ContinueState.INACTIVE)
+      .then(() => {
+        logger.info('Continuation', 'Initial mission continue state set to INACTIVE')
+      })
+      .catch((e: BusinessError) => {
+        logger.error('Continuation', `setMissionContinueState failed: ${JSON.stringify(e)}`)
+      })
     try {
       await this.initAppEnvironment();
       await this.initAppStateAndAuth();
       logger.info('Init', 'App environment and state initialized successfully.');
     } catch (error) {
       logger.error(`Init`, `Initialization failed, ${error}`);
+    }
+    // 应用接续（冷启动）：暂存接续数据，待 Index 导航就绪后由其消费恢复
+    if (launchParam.launchReason === AbilityConstant.LaunchReason.CONTINUATION) {
+      const payload = ContinuationUtil.parseFromWant(want);
+      if (payload !== null) {
+        ContinuationUtil.setPending(payload);
+        logger.info('Continuation', `Cold start continuation received: ${payload.route}`);
+      }
+    }
+  }
+
+  /**
+   * 应用接续（源端）：系统发起迁移时回调，把最近浏览的可接续页面序列化进 wantParam
+   * 未浏览过可接续页面时仍同意接续，目标端等同普通启动
+   */
+  onContinue(wantParam: Record<string, Object>): AbilityConstant.OnContinueResult {
+    ContinuationUtil.serializeToWantParam(wantParam);
+    logger.info('Continuation', `onContinue: ${JSON.stringify(wantParam)}`);
+    return AbilityConstant.OnContinueResult.AGREE;
+  }
+
+  /**
+   * 应用接续（目标端热启动）：目标端应用已在运行时收到迁移
+   * 已登录导航就绪直接恢复；未登录暂存，待登录后 Index 导航挂载时恢复
+   */
+  onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+    if (launchParam.launchReason !== AbilityConstant.LaunchReason.CONTINUATION) {
+      return;
+    }
+    const payload = ContinuationUtil.parseFromWant(want);
+    if (payload === null) {
+      return;
+    }
+    logger.info('Continuation', `Warm start continuation received: ${payload.route}`);
+    if (PixState.isLoggedIn) {
+      ContinuationUtil.restore(payload);
+    } else {
+      ContinuationUtil.setPending(payload);
     }
   }
 
@@ -60,6 +109,20 @@ export default class EntryAbility extends UIAbility {
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
     logger.info('Lifecycle', 'EntryAbility onWindowStageCreate');
+    this.setupWindowStage(windowStage);
+  }
+
+  /**
+   * 应用接续（冷启动迁移）：系统不回调 onWindowStageCreate，改回调本方法
+   * 未实现时 loadContent 不执行，主窗口无内容，启动页（logo）永不消失
+   */
+  onWindowStageRestore(windowStage: window.WindowStage): void {
+    logger.info('Lifecycle', 'EntryAbility onWindowStageRestore (continuation)');
+    this.setupWindowStage(windowStage);
+  }
+
+  /** 窗口内容装载与 UI 上下文初始化（普通冷启动与接续冷启动共用） */
+  private setupWindowStage(windowStage: window.WindowStage): void {
     ezCustomTransition.init(windowStage)
     windowStage.loadContent('pages/Index', async (err) => {
       if (err.code) {
@@ -103,9 +166,11 @@ export default class EntryAbility extends UIAbility {
     logger.info('Lifecycle', 'EntryAbility onWindowStageDestroy');
   }
 
-  onForeground(): void {
-    logger.info('Lifecycle', 'EntryAbility onForeground');
-  }
+onForeground(): void {
+  logger.info('Lifecycle', 'EntryAbility onForeground');
+  // 回前台补一次端端同步（后台期间对端可能有账号变更）
+  accountSync.syncNow();
+}
 
   onBackground(): void {
     logger.info('Lifecycle', 'EntryAbility onBackground');
@@ -192,6 +257,11 @@ export default class EntryAbility extends UIAbility {
     EventHub.on(EventKey.FetchData, () => {
       this.handleFetchDataEvent();
     });
+
+    // 跨设备账号同步（需在本端账号 initAccounts 完成后初始化）
+    accountSync.init(this.context).catch((e: BusinessError) => {
+      logger.error('AccountSync', `init failed: ${e.message}`);
+    });
   }
 
   /**
@@ -204,15 +274,16 @@ export default class EntryAbility extends UIAbility {
 
     while (retryCount > 0) {
       try {
-        const accountsJson = await kvDbUtil.getData<string>('pixiv_accounts', '[]');
-        savedAccounts = JSON.parse(accountsJson) as AccountContext[];
-        lastActiveUserId = await kvDbUtil.getData<string>('active_user_id', '');
+        savedAccounts = await accountState.loadRegistry();
+        lastActiveUserId = await accountState.getActiveUserId();
         // 用户主动退出后不自动登录（账号记录保留，登录页可选择快速登录）
-        const autoLoginFlag = await kvDbUtil.getData<string>('auto_login', '1');
-        if (autoLoginFlag === '0') {
+        if (!(await accountState.getAutoLogin())) {
           logger.info('InitAccounts', 'Auto-login disabled (user logged out), skipping account init.');
           return;
         }
+        // 过滤本机已隐藏的账号（移除仅本机生效，不影响其它设备）
+        await accountState.loadRemovedIds();
+        savedAccounts = savedAccounts.filter((a: AccountContext): boolean => !accountState.isRemoved(a.userId));
         break;
       } catch (dbError) {
         retryCount--;
@@ -235,9 +306,9 @@ export default class EntryAbility extends UIAbility {
           try {
             const newAccount = await pixiv.loginWithRefreshToken(oldRefreshToken);
             savedAccounts.push(newAccount);
-            await kvDbUtil.putData('pixiv_accounts', JSON.stringify(savedAccounts));
-            await kvDbUtil.putData('active_user_id', newAccount.userId);
-            await kvDbUtil.putData('auto_login', '1');
+            await accountState.persistAccounts();
+            await accountState.setActiveUserId(newAccount.userId);
+            await accountState.setAutoLogin(true);
             pixiv.initAccounts(savedAccounts, newAccount.userId);
             logger.info('InitAccounts', 'Old token migrated successfully.');
             return;
@@ -303,7 +374,7 @@ export default class EntryAbility extends UIAbility {
       }
       // 刷新完成后持久化账号数据（updateAccountContext 已更新内存态，这里统一落盘）
       await ready;
-      await kvDbUtil.putData('pixiv_accounts', JSON.stringify(pixiv.getAllAccounts()));
+      await accountState.persistAccounts();
 
       // 补全用户详细信息
       const currentUser = PixState.currentUser;
@@ -315,8 +386,7 @@ export default class EntryAbility extends UIAbility {
         PixState.currentUser = full.user;
         if (email) PixState.currentUser.mail_address = email;
         pixiv.updateAccountUser(currentUser.id.toString(), PixState.currentUser);
-        const allAccounts = pixiv.getAllAccounts();
-        await kvDbUtil.putData('pixiv_accounts', JSON.stringify(allAccounts));
+        await accountState.persistAccounts();
       }
       // 注意：主页数据只在方法开头加载一次（loadHomeWithRetry，失败自带 2.5s 重试）；
       // Token 过期场景由 401 自愈机制等刷新后重试，无需这里再次刷新

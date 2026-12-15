@@ -4,14 +4,13 @@ import { buffer, util } from '@kit.ArkTS';
 import { PixState } from "../../entryability/AppState";
 import { createLogger } from "../../common/utils/Logger";
 import { toastUtil } from "../../common/utils/ToastUtils";
-import { kvDbUtil } from "../../common/utils/KVdbUtil";
+import { accountState } from "../../services/AccountState";
 import { EventHub, EventKey } from "../../common/utils/EventHub";
 import { BusinessError } from "@kit.BasicServicesKit";
 import { NaviContainer } from "../../components/NaviContainer";
 import { pixiv } from "../../services/PixivService";
 import { AppConstants } from "../../common/constants/AppConstants";
 import { installWebSchemeHandler, setPixivSchemeCallback, clearDirectCookieJar } from "../../services/direct/WebDirect";
-import { AccountContext } from "../../services/PixivTypes";
 
 const logger = createLogger('PasswordLogin')
 
@@ -68,8 +67,7 @@ struct PasswordLoginComponent {
       logger.info(`Loading login url: ${this.loginUrl}`);
 
       // 预填已保存账号的邮箱
-      const accountsJson = await kvDbUtil.getData<string>('pixiv_accounts', '[]');
-      const savedAccounts = JSON.parse(accountsJson) as AccountContext[];
+      const savedAccounts = await accountState.loadRegistry();
       if (savedAccounts.length > 0 && savedAccounts[0].user?.mail_address) {
         this.account = savedAccounts[0].user.mail_address;
       }
@@ -424,14 +422,8 @@ struct PasswordLoginComponent {
       this.loadMessage = '正在保存登录信息...';
       PixState.isLoggedIn = true;
 
-      // 多账号持久化 + 恢复自动登录
-      const allAccounts = pixiv.getAllAccounts();
-      const activeAccount = pixiv.getActiveAccount();
-      await kvDbUtil.putData('pixiv_accounts', JSON.stringify(allAccounts));
-      if (activeAccount) {
-        await kvDbUtil.putData('active_user_id', activeAccount.userId);
-      }
-      await kvDbUtil.putData('auto_login', '1');
+      // 多账号持久化 + 恢复自动登录（本机状态存首选项，注册表 union 落盘）
+      await accountState.persistLoginState();
 
       EventHub.sendEvent(EventKey.FetchData);
 

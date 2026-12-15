@@ -5,6 +5,8 @@ const logger = createLogger('EventHub')
 
 export enum EventKey {
   FetchData = 10000,
+  /** 已保存账号列表变化（跨设备同步合并后通知登录页刷新） */
+  SavedAccountsChanged = 10001,
 }
 
 export class EventHub {
