@@ -4,7 +4,7 @@ import BookTagInfo from "../../common/entity/BookTagInfo";
 import { bookTagStore } from "../../services/BookTagStore";
 import { toastUtil } from "../../common/utils/ToastUtils";
 import { searchVM } from "../../viewmodel/SearchViewModel";
-import { appSettings } from "../../common/entity/SettingsModel";
+import { appSettings, AppMode } from "../../common/entity/SettingsModel";
 import { SearchingPageParams } from "../SearchingPage";
 
 /** 收藏标签（常用标签快捷搜索） */
@@ -42,7 +42,7 @@ struct BookTagPage {
 
   private async refresh(): Promise<void> {
     // 与历史记录一致：按当前模式区分插画/小说收藏标签
-    this.tags = await bookTagStore.list(appSettings.novel_mode ? 'novel' : 'illust')
+    this.tags = await bookTagStore.list(appSettings.app_mode === AppMode.NOVEL ? 'novel' : 'illust')
   }
 
   @Builder
@@ -142,16 +142,16 @@ struct BookTagPage {
   /** 点击标签：直接发起搜索（常用标签快捷搜索） */
   private searchTag(tag: BookTagInfo): void {
     searchVM.keyword = tag.name
-    searchVM.searchType = appSettings.novel_mode ? 'novel' : 'illust'
+    searchVM.searchType = appSettings.app_mode === AppMode.NOVEL ? 'novel' : 'illust'
     searchVM.doSearch(true)
-    bookTagStore.touch(tag.name, appSettings.novel_mode ? 'novel' : 'illust')
+    bookTagStore.touch(tag.name, appSettings.app_mode === AppMode.NOVEL ? 'novel' : 'illust')
     const params: SearchingPageParams = { mainStack: true };
     PixState.pushPage('searching_page', params, true)
   }
 
   /** 删除收藏标签 */
   private deleteTag(tag: BookTagInfo): void {
-    bookTagStore.remove(tag.name, appSettings.novel_mode ? 'novel' : 'illust').then((ok: boolean) => {
+    bookTagStore.remove(tag.name, appSettings.app_mode === AppMode.NOVEL ? 'novel' : 'illust').then((ok: boolean) => {
       if (ok) {
         this.refresh()
         toastUtil.showToast({ message: $r('app.string.book_tag_deleted_name', tag.name) })

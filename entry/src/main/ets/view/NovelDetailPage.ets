@@ -3,13 +3,14 @@ import { NovelDetailViewModel } from '../viewmodel/NovelDetailViewModel';
 import { PixivImageComponent } from '../components/PixivImage';
 import { PixivImageViewer } from '../components/ImageViewer';
 import { PixState, _PixState } from '../entryability/AppState';
+import { ContinuationPayload, ContinuationUtil } from '../common/utils/ContinuationUtil';
 import { PixivIllust, PixivImage, PixivTag } from '../services/PixivTypes';
 import { NaviContainer } from '../components/NaviContainer';
 import { FrostedTopBar, frostedBarHeight } from '../components/FrostedTopBar';
 import { CommentPanel } from './CommentPanel';
 import { ColorUtils } from '../common/utils/ColorUtils';
 import { createLogger } from '../common/utils/Logger';
-import { NovelEmojiSpan, NovelParagraph, ReadingFlipMode, ReadingTheme, decodeDomPos, getThemeConfig } from '../common/entity/NovelModel';
+import { NovelEmojiSpan, NovelParagraph, ReadingFlipMode, ReadingTheme, decodeDomPos, encodeDomPos, getThemeConfig } from '../common/entity/NovelModel';
 import { NovelDetailParams, SeriesPageParams } from '../common/entity/DetailEntity';
 import { UserDetailParams } from '../common/entity/UserDetailEntity';
 import { toastUtil } from '../common/utils/ToastUtils';
@@ -67,6 +68,9 @@ struct NovelDetail {
   // @Local：页脚百分比绑定 computeReadPercent() 读它，非响应式字段滚动时不会触发刷新
   @Local firstVisibleParaIdx: number = 0;
   private lastSavedPercent: number = -1;
+  // 应用接续：源端带来的阅读进度（进入阅读恢复时优先于本机已存进度；-1/空 = 无）
+  private contInitialPercent: number = -1;
+  private contInitialPos: string = '';
   // 滚动模式页眉标题（视口顶端所在章题，无章题回退小说标题）
   @Local scrollHeaderTitle: string = '';
   private lastHeaderRefreshMs: number = 0;
@@ -98,6 +102,15 @@ struct NovelDetail {
         }
         if (params && params.id) {
           this.novelId = params.id;
+          // 应用接续：暂存源端带来的阅读进度（恢复阅读位置时优先使用）
+          if (typeof params.contProgress === 'number' && params.contProgress >= 0) {
+            this.contInitialPercent = params.contProgress;
+          }
+          if (typeof params.contPos === 'string' && params.contPos !== '') {
+            this.contInitialPos = params.contPos;
+          }
+          // 应用接续：登记当前小说详情为可接续页面
+          ContinuationUtil.updateCurrent(ContinuationUtil.buildNovelPayload(this.novelId, params.autoEnterReading === true));
           try {
             this.vm = new NovelDetailViewModel(this.novelId);
             if (params.autoEnterReading === true) {
@@ -112,6 +125,14 @@ struct NovelDetail {
             logger.error('[onReady] Init Error:', e);
           }
         }
+      },
+      onNaviShown: () => {
+        // 应用接续：页面（重新）显示时刷新登记并声明可接续（如从下一篇返回）
+        ContinuationUtil.enterContinuable(ContinuationUtil.buildNovelPayload(this.novelId, this.isReadingMode));
+      },
+      onNaviHidden: () => {
+        // 应用接续：页面隐藏（被覆盖/返回）撤销可接续声明
+        ContinuationUtil.leaveContinuable();
       },
       onBackPressed: () => {
         // 封面大图查看器打开时，返回先关闭查看器而不是退出详情页
@@ -1433,6 +1454,21 @@ struct NovelDetail {
     }
     this.tryRestoreProgress();
     this.syncVolumeKeyPaging();
+    // 应用接续：进阅读即上报恢复到的进度（未滚动/未翻页就发起接续也能携带进度）；
+    // 有效进度 = 接续带来的进度优先，否则本机已存进度；同时消费接续进度，避免二次进阅读跳回接续点
+    if (this.novelId > 0 && this.vm !== null) {
+      const vm = this.vm;
+      const effectivePercent: number = this.contInitialPercent >= 0 ? this.contInitialPercent : vm.savedProgress;
+      const contPos: string = this.contInitialPos;
+      const novelId = this.novelId;
+      vm.loadReadingPosition().then((posStr: string) => {
+        ContinuationUtil.updateNovelProgress(novelId, effectivePercent, contPos !== '' ? contPos : posStr);
+      }).catch(() => {
+        ContinuationUtil.updateNovelProgress(novelId, effectivePercent, contPos);
+      });
+      this.contInitialPercent = -1;
+      this.contInitialPos = '';
+    }
     // 布局稳定后计算滚动模式页眉章题（恢复进度 scrollTo 400ms 之后）
     setTimeout(() => {
       this.updateScrollHeaderTitle(true);
@@ -1447,6 +1483,8 @@ struct NovelDetail {
     if (Math.abs(percent - this.lastSavedPercent) < 3) return;
     this.lastSavedPercent = percent;
     this.vm.saveProgress(percent);
+    // 应用接续：滚动进度实时上报（未及时保存也随拖拽接续带出）
+    ContinuationUtil.updateNovelProgress(this.novelId, percent, '');
   }
 
   /** 立即保存当前阅读进度（退出阅读/离开页面时调用） */
@@ -1463,6 +1501,7 @@ struct NovelDetail {
     if (percent >= 0) {
       this.vm.saveProgress(percent);
       this.lastSavedPercent = percent;
+      ContinuationUtil.updateNovelProgress(this.novelId, percent, '');
     }
   }
 
@@ -1509,7 +1548,7 @@ struct NovelDetail {
       this.tryRestorePagedProgress();
       return;
     }
-    const saved = this.vm.savedProgress;
+    const saved = this.contInitialPercent >= 0 ? this.contInitialPercent : this.vm.savedProgress;
     if (saved < 5 || saved >= 100) return;
     // 等待列表布局完成后按段落下标恢复
     setTimeout(() => {
@@ -1849,6 +1888,8 @@ struct NovelDetail {
       const percent: number = Math.round((idx + 1) / layout.pages.length * 100);
       this.lastSavedPercent = percent;
       vm.saveProgress(percent);
+      // 应用接续：翻页进度（精确位置 + 百分比）实时上报
+      ContinuationUtil.updateNovelProgress(this.novelId, percent, encodeDomPos(page.startPara, page.startChar));
     }
   }
 
@@ -1919,12 +1960,16 @@ struct NovelDetail {
       return;
     }
     let target: number = 0;
-    const posStr: string = await vm.loadReadingPosition();
+    // 应用接续：源端精确位置优先，其次本机精确位置，最后百分比回退
+    let posStr: string = this.contInitialPos;
+    if (posStr === '') {
+      posStr = await vm.loadReadingPosition();
+    }
     const domPos = decodeDomPos(posStr);
     if (domPos !== null && domPos.para < vm.paragraphs.length) {
       target = fqPageIndexForPosition(layout.pages, domPos.para, domPos.char);
     } else {
-      const saved: number = vm.savedProgress;
+      const saved: number = this.contInitialPercent >= 0 ? this.contInitialPercent : vm.savedProgress;
       if (saved >= 5 && saved < 100) {
         target = Math.min(Math.floor(saved / 100 * layout.pages.length), layout.pages.length - 1);
       }
@@ -1940,6 +1985,10 @@ struct NovelDetail {
   @Monitor('isReadingMode', 'showReadingBars')
   onReadingBarsVisibilityChange(): void {
     this.applyStatusBarVisibility();
+    // 应用接续：进入/退出阅读模式时同步登记状态
+    if (this.novelId > 0) {
+      ContinuationUtil.updateNovelReading(this.novelId, this.isReadingMode);
+    }
   }
 
   /** 控制栏隐藏时隐藏系统状态栏（沉浸阅读），离开阅读/控制栏可见时恢复 */

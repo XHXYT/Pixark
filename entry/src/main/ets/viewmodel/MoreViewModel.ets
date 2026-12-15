@@ -2,11 +2,11 @@ import { PixState } from '../entryability/AppState';
 import { PixivUser } from '../services/PixivTypes';
 import { createLogger } from '../common/utils/Logger';
 import { pixiv } from '../services/PixivService';
-import { appSettings } from '../common/entity/SettingsModel';
+import { appSettings, AppMode } from '../common/entity/SettingsModel';
 import { EventHub, EventKey } from '../common/utils/EventHub';
 import { toastUtil } from '../common/utils/ToastUtils';
 import { ResourceUtils } from '../common/utils/ResourceUtil';
-import { kvDbUtil } from '../common/utils/KVdbUtil';
+import { accountState } from '../services/AccountState';
 
 
 const logger = createLogger('MoreViewModel');
@@ -61,63 +61,25 @@ export class MoreViewModel {
     }
   }
 
-  switchMode() {
-    appSettings.novel_mode = !appSettings.novel_mode
-    this.backToHomeTab()
-    EventHub.sendEvent(EventKey.FetchData)
-    if (appSettings.novel_mode) {
-      toastUtil.showToast({ message: ResourceUtils.getString($r('app.string.enter')) + ResourceUtils.getString($r('app.string.novel_mode')) })
+  /**
+   * 切换应用模式（三模式统一入口）：更新模式 → 清路由栈回首页 Tab → 广播数据重载。
+   * 重复切换静默忽略。
+   */
+  switchToAppMode(mode: AppMode) {
+    if (appSettings.app_mode === mode) {
+      return;
+    }
+    appSettings.app_mode = mode;
+    this.backToHomeTab();
+    EventHub.sendEvent(EventKey.FetchData);
+    if (mode === AppMode.FANBOX) {
+      toastUtil.showToast({ message: $r('app.string.fanbox_mode_entered') });
     } else {
-      toastUtil.showToast({ message: ResourceUtils.getString($r('app.string.enter')) + ResourceUtils.getString($r('app.string.illust_mode')) })
+      toastUtil.showToast({
+        message: ResourceUtils.getString($r('app.string.enter')) +
+          ResourceUtils.getString(mode === AppMode.NOVEL ? $r('app.string.novel_mode') : $r('app.string.illust_mode'))
+      });
     }
-  }
-
-  /** 切换 FANBOX 应用模式：清路由栈回首页 Tab，避免残留上一模式的页面 */
-  switchFanboxMode() {
-    appSettings.fanbox_mode = !appSettings.fanbox_mode
-    this.backToHomeTab()
-    EventHub.sendEvent(EventKey.FetchData)
-    if (appSettings.fanbox_mode) {
-      toastUtil.showToast({ message: $r('app.string.fanbox_mode_entered') })
-    } else {
-      toastUtil.showToast({ message: $r('app.string.fanbox_mode_exited') })
-    }
-  }
-
-  /** 切到插画模式（More 页三模式互切：从 FANBOX / 小说模式进入） */
-  switchToIllustMode() {
-    if (appSettings.fanbox_mode) {
-      appSettings.fanbox_mode = false
-      appSettings.novel_mode = false
-      this.afterModeSwitch($r('app.string.illust'))
-    } else if (appSettings.novel_mode) {
-      this.switchMode()
-    }
-  }
-
-  /** 切到小说模式（More 页三模式互切：从 FANBOX / 插画模式进入） */
-  switchToNovelMode() {
-    if (appSettings.fanbox_mode) {
-      appSettings.fanbox_mode = false
-      appSettings.novel_mode = true
-      this.afterModeSwitch($r('app.string.novel'))
-    } else if (!appSettings.novel_mode) {
-      this.switchMode()
-    }
-  }
-
-  /** 切到 FANBOX 模式（More 页三模式互切） */
-  switchToFanboxMode() {
-    if (!appSettings.fanbox_mode) {
-      this.switchFanboxMode()
-    }
-  }
-
-  /** 从 FANBOX 退出到插画/小说模式：清路由栈回首页 Tab 并刷新数据 */
-  private afterModeSwitch(modeName: ResourceStr) {
-    this.backToHomeTab()
-    EventHub.sendEvent(EventKey.FetchData)
-    toastUtil.showToast({ message: ResourceUtils.getString($r('app.string.enter')) + ResourceUtils.getString(modeName) })
   }
 
   // 处理登出逻辑（saveAccount：是否保留账号记录，供登录页快速登录）
@@ -125,19 +87,20 @@ export class MoreViewModel {
     try {
       logger.info(`User requested logout. keepAccountRecord=${saveAccount}`);
       if (!saveAccount) {
-        // 不保留记录：从持久化中移除当前账号
+        // 不保留记录：从内存移除当前账号，并在本机隐藏（移除仅本机生效，不影响其它设备）
         const account = pixiv.getActiveAccount();
         if (account) {
           pixiv.removeAccount(account.userId);
+          await accountState.addRemovedId(account.userId);
         }
-        await kvDbUtil.putData('pixiv_accounts', JSON.stringify(pixiv.getAllAccounts()));
+        await accountState.persistAccounts();
         const active = pixiv.getActiveAccount();
-        await kvDbUtil.putData('active_user_id', active ? active.userId : '');
+        await accountState.setActiveUserId(active ? active.userId : '');
       }
-      // 保留记录时：pixiv_accounts / active_user_id 原样留存
+      // 保留记录时：注册表 / 激活账号 原样留存
       // 清空内存登录态，关闭自动登录（重启后停在登录页）
       pixiv.clearAccounts();
-      await kvDbUtil.putData('auto_login', '0');
+      await accountState.setAutoLogin(false);
       PixState.isLoggedIn = false;
       EventHub.sendEvent(EventKey.FetchData);
       // 不再 pushPage('login')：isLoggedIn=false 时 Index 已切换到 Login(main)，

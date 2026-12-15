@@ -8,7 +8,7 @@ import { DetailPageParams, NovelDetailParams } from "../../common/entity/DetailE
 import { toastUtil } from "../../common/utils/ToastUtils";
 import { NaviContainer } from "../../components/NaviContainer";
 import { PixivImageComponent } from "../../components/PixivImage";
-import { appSettings } from "../../common/entity/SettingsModel";
+import { appSettings, AppMode } from "../../common/entity/SettingsModel";
 import { openFanboxImageViewer } from "../../common/utils/FanboxImageUtils";
 
 const logger = createLogger('DownloadManager');
@@ -484,7 +484,7 @@ struct DownloadManager {
         } else if (this.dVM.isFanboxProfileImageRecord(item)) {
           // FANBOX 创作者资料图记录：显示「资料」徽记（个人资料页展示图）
           this.TypeBadge($r('app.string.fanbox_badge_profile'), '#14C9C9', 4)
-        } else if (appSettings.novel_mode && item.source_mode === 'novel') {
+        } else if (appSettings.app_mode === AppMode.NOVEL && item.source_mode === 'novel') {
           // 小说模式下下载的插画：显示「插画」徽记（与小说记录区分）
           this.TypeBadge('插画', '#00A870', 4)
         }

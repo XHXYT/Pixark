@@ -6,8 +6,9 @@ import { UserListView } from "../components/UsersListView";
 import { TabBuild } from "../common/entity/IndexEntity";
 import { PixivIllust, PixivNovel } from "../services/PixivTypes";
 import { NovelListView } from "../components/NovelListView";
-import { appSettings } from "../common/entity/SettingsModel";
+import { appSettings, AppMode } from "../common/entity/SettingsModel";
 import { SkeletonPlaceholder } from "../components/SkeletonPlaceholder";
+import { ErrorStateView } from "../components/ErrorStateView";
 
 
 @ComponentV2
@@ -142,6 +143,17 @@ export struct Favorite {
     return tabList
   }
 
+  /** 当前 Tab 数据列表是否为空（供错误态判定） */
+  tabDataEmpty(name: string): boolean {
+    if (name === 'follow') {
+      return favVM.followList.length === 0;
+    }
+    if (appSettings.app_mode === AppMode.NOVEL) {
+      return favVM.currentNovels.length === 0;
+    }
+    return favVM.currentIllustList.length === 0;
+  }
+
   @Builder tabContentBuilder(name: string) {
     Column({ space: 10 }) {
       // 筛选器区域（PC 窗口模式收窄至 50% 并居中）
@@ -155,7 +167,27 @@ export struct Favorite {
       .padding({ left: PixState.PageMarginValue, right: PixState.PageMarginValue })
       .width(PixState.windowMode ? '50%' : '100%')
 
-      if ((name == 'trend' || name == 'collection') && !appSettings.novel_mode) {
+      if (favVM.loadFailed && !favVM.isRefreshing && this.tabDataEmpty(name)) {
+        // 加载失败且无内容：错误态 + 重试
+        Column() {
+          ErrorStateView({
+            message: $r('app.string.loading_failed'),
+            detail: favVM.loadError,
+            onRetry: () => {
+              favVM.loadCurrentTabData()
+            }
+          })
+        }
+        .width('100%')
+        .layoutWeight(1)
+      } else if (favVM.isRefreshing && this.tabDataEmpty(name)) {
+        // 重试/首载当前 Tab 且无内容：骨架屏（与首载一致，而非下拉刷新指示器）
+        Column() {
+          SkeletonPlaceholder({ blinkOpacity: this.skeletonOpacity })
+        }
+        .width('100%')
+        .layoutWeight(1)
+      } else if ((name == 'trend' || name == 'collection') && appSettings.app_mode !== AppMode.NOVEL) {
         // 瀑布流：外层 List 负责滚动，瀑布流以内容高度嵌入并关闭自身裁剪，
         // 边缘卡片阴影画进留白不被截断
         Refresh({ refreshing: favVM.isRefreshing }) {

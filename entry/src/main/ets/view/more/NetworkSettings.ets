@@ -3,6 +3,7 @@
   makeItemGroups,
   MenuOption } from "../../common/entity/CusItemInfo"
 import { appSettings } from "../../common/entity/SettingsModel"
+import { EventHub, EventKey } from "../../common/utils/EventHub"
 import { queryDnsA } from "../../common/utils/DoHClient"
 import { createLogger } from "../../common/utils/Logger"
 import { toastUtil } from "../../common/utils/ToastUtils"
@@ -46,6 +47,8 @@ struct NetworkSettings {
 
   private checking: boolean = false
   private speedTesting: boolean = false
+  /** 模式切换后广播重载的防抖 timer id（连续切换 auth/api 合并为一次全量重载） */
+  private reloadDebounceId: number = -1
   // 当前会话有测速结果优先展示；否则页面构建时回退到持久化 IP 池
   private speedTestText: string = persistedSpeedPoolText()
   private hasSpeedResult: boolean = appSettings.speed_test_pool.trim().length > 0
@@ -123,13 +126,26 @@ struct NetworkSettings {
     } else {
       appSettings.network_mode_api = value
     }
-    // 切回 ECH 时解除冷却，立即恢复 ECH 直连尝试
-    if (value === NetworkMode.ECH) {
-      resetEchStatus()
-    }
+    // 任何模式切换都重置 ECH 链路状态：切走清残留失败统计，切回解除冷却，语义都是「链路重新开始」
+    resetEchStatus()
     appSettings.save()
     appSettings.syncNetworkState()
+    // 防抖广播全量重载：Home/Favorite/Rank/Search 按新模式自动重新加载
+    if (this.reloadDebounceId !== -1) {
+      clearTimeout(this.reloadDebounceId)
+    }
+    this.reloadDebounceId = setTimeout(() => {
+      this.reloadDebounceId = -1
+      EventHub.sendEvent(EventKey.FetchData)
+    }, 400)
     this.echStatusItem.value = this.echStatusText()
+  }
+
+  aboutToDisappear(): void {
+    if (this.reloadDebounceId !== -1) {
+      clearTimeout(this.reloadDebounceId)
+      this.reloadDebounceId = -1
+    }
   }
 
   /** 图床源变更（菜单：默认 / i.pixiv.cat） */

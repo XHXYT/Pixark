@@ -28,6 +28,7 @@ import { FanboxCommentPanel } from './FanboxCommentPanel';
 import { pixiv } from '../../services/PixivService';
 import { historyVM } from '../../viewmodel/HistoryViewModel';
 import { downloaderVM } from '../../viewmodel/DownloadsViewModel';
+import { ContinuationUtil } from '../../common/utils/ContinuationUtil';
 
 const logger = createLogger('FanboxPostDetail');
 
@@ -59,6 +60,8 @@ struct FanboxPostDetailPageComponent {
   @Local bodySegments: FanboxBodySegment[] = [];
   /** 元数据加载状态 */
   @Local metaState: 'loading' | 'ok' | 'failed' = 'loading';
+  /** FANBOX 未登录（含应用接续落到无会话端）：展示登录引导而非误导性加载失败 */
+  @Local needLogin: boolean = false;
   /** 正文抓取状态（idle=Web 未就绪） */
   @Local bodyState: 'idle' | 'loading' | 'ok' | 'restricted' | 'blocked' = 'idle';
   /** 评论区半屏 Sheet */
@@ -94,6 +97,13 @@ struct FanboxPostDetailPageComponent {
       this.metaState = 'failed';
       return;
     }
+    // FANBOX 未登录边界：不发注定失败的请求，直接展示登录引导（含应用接续场景）
+    if (!fanboxService.hasSession()) {
+      this.needLogin = true;
+      return;
+    }
+    // 应用接续：登记当前 FANBOX 投稿详情为可接续页面
+    ContinuationUtil.updateCurrent(ContinuationUtil.buildFanboxPostPayload(this.postId));
     this.startDetailLoad();
   }
 
@@ -369,6 +379,19 @@ struct FanboxPostDetailPageComponent {
       },
       onReady: (ctx: NavDestinationContext) => {
         this.handleReady(ctx)
+      },
+      onNaviShown: () => {
+        // FANBOX 登录返回：已有会话则撤下引导并重新加载详情
+        if (this.needLogin && fanboxService.hasSession()) {
+          this.needLogin = false;
+          this.startDetailLoad();
+        }
+        // 应用接续：页面（重新）显示时刷新登记并声明可接续（如从创作者页返回）
+        ContinuationUtil.enterContinuable(ContinuationUtil.buildFanboxPostPayload(this.postId));
+      },
+      onNaviHidden: () => {
+        // 应用接续：页面隐藏（被覆盖/返回）撤销可接续声明
+        ContinuationUtil.leaveContinuable();
       }
     })
   }
@@ -416,6 +439,8 @@ struct FanboxPostDetailPageComponent {
       // 覆盖层：原生详情（不透明背景盖住底层 Web）
       if (this.post !== null) {
         this.DetailView(this.post)
+      } else if (this.needLogin) {
+        this.NeedLoginGuide()
       } else if (this.metaState === 'failed') {
         this.MetaFailed()
       } else {
@@ -446,6 +471,31 @@ struct FanboxPostDetailPageComponent {
       Text($r('app.string.load_failed_check_network'))
         .fontSize(14)
         .fontColor($r('sys.color.font_secondary'))
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .backgroundColor($r('sys.color.background_primary'))
+  }
+
+  /** FANBOX 未登录引导（应用接续/直接进入且本端无会话时兜底） */
+  @Builder
+  NeedLoginGuide() {
+    Column({ space: 10 }) {
+      Text($r('app.string.fanbox_not_logged_in'))
+        .fontSize(15)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('sys.color.font_primary'))
+      Text($r('app.string.fanbox_login_hint'))
+        .fontSize(12)
+        .fontColor($r('sys.color.font_secondary'))
+      Button($r('app.string.fanbox_go_login'))
+        .fontSize(14)
+        .height(36)
+        .margin({ top: 4 })
+        .onClick(() => {
+          PixState.pushPage('fanbox_login', null, true);
+        })
     }
     .width('100%')
     .height('100%')

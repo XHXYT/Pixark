@@ -27,6 +27,8 @@
         "startWindowBackground": "$color:start_window_background",
         "supportWindowMode": ["floating", "split", "fullscreen"],
         "preferMultiWindowOrientation": "landscape_auto",
+        // 应用接续（跨端迁移）：允许本 Ability 被迁移到其他设备继续浏览
+        "continuable": true,
         "exported": true,
         "skills": [
           {
@@ -59,6 +61,14 @@
         // 适人握持(动作感知)
         "name": "ohos.permission.DETECT_GESTURE",
         "reason": "$string:permission_reason_DETECT_GESTURE",
+        "usedScene": {
+          "when": "inuse"
+        }
+      },
+      {
+        // 分布式数据同步：Pixiv 登录态跨设备同步
+        "name": "ohos.permission.DISTRIBUTED_DATASYNC",
+        "reason": "$string:permission_reason_DISTRIBUTED_DATASYNC",
         "usedScene": {
           "when": "inuse"
         }

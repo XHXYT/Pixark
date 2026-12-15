@@ -5,6 +5,13 @@ import { batchSelect } from './BatchSelect'
 import { globalCover } from './GlobalCover'
 
 
+/**
+ * 路由参数：登录页设置半模态内路由时携带，根组件用与主界面同款的页面底色，并取消顶部避让
+ */
+export class SheetRouteParam {
+  background: ResourceColor = $r('sys.color.background_primary')
+}
+
 @ComponentV2
 export struct NaviContainer {
 
@@ -21,6 +28,9 @@ export struct NaviContainer {
 
   @Param buttons: NavigationMenuItem[] = []
 
+  /** 页面根背景：sheet 内路由时透出 sheet 背板；undefined 时走框架默认 */
+  @Local rootBackground: ResourceColor | undefined = undefined
+
   private pageStack: NavPathStack = new NavPathStack()
     
   @Event onReady: (ctx: NavDestinationContext) => void
@@ -28,6 +38,9 @@ export struct NaviContainer {
   @Event onNaviDisAppear: () => void
   /** 页面每次重新显示时触发（如从下一页返回），默认空实现，可选传入 */
   @Event onNaviShown: () => void = () => {
+  }
+  /** 页面隐藏时触发（被下一页覆盖或返回离开），默认空实现，可选传入 */
+  @Event onNaviHidden: () => void = () => {
   }
 
   build() {
@@ -48,10 +61,11 @@ export struct NaviContainer {
     }
     .height('100%')
     .hideToolBar(true)
+    .backgroundColor(this.rootBackground)
     .menus(this.buttons)
     .hideTitleBar(this.hideTitleBar || !this.title)
     .transition(this.transitionEffect)
-    .padding((this.hideTitleBar || !this.title) ? undefined : { top: PixState.topRectHeight || 12 })
+    .padding((this.rootBackground !== undefined || this.hideTitleBar || !this.title) ? undefined : { top: PixState.topRectHeight || 12 })
     .title({ main: this.title, sub: this.subTitle }, { backgroundColor: Color.Transparent })
     .onBackPressed(() => {
       // 批量选择模式：返回先退出选择，不退出页面
@@ -87,10 +101,15 @@ export struct NaviContainer {
     })
     .onReady((ctx: NavDestinationContext) => {
       this.pageStack = ctx.pathStack
+      const p = ctx.pathInfo.param as Object | null | undefined
+      this.rootBackground = p instanceof SheetRouteParam ? p.background : undefined
       this.onReady(ctx)
     })
     .onShown(() => {
       this.onNaviShown()
+    })
+    .onHidden(() => {
+      this.onNaviHidden()
     })
     .animation({ duration: UIConstants.AnimationSpeed_300, curve: Curve.Ease })
   }

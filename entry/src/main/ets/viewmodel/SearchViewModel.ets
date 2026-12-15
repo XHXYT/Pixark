@@ -7,7 +7,7 @@ import { SearchHistoryTable } from '../common/utils/database/impl/SearchHistoryD
 import { createLogger } from '../common/utils/Logger';
 import { toastUtil } from '../common/utils/ToastUtils';
 import { pixiv } from '../services/PixivService';
-import { appSettings } from '../common/entity/SettingsModel';
+import { appSettings, AppMode } from '../common/entity/SettingsModel';
 import { muteFilter } from '../services/MuteFilter';
 import { fanboxService } from '../services/fanbox/FanboxService';
 import { FanboxCreatorItem, FanboxFeaturedTag } from '../services/fanbox/FanboxModels';
@@ -59,6 +59,17 @@ class SearchViewModel implements IIllustSwiperProvider {
   @Trace searchHistoryEdit: boolean = false
   @Trace isLoadingMore: boolean = false;
 
+  /** 推荐标签加载失败标记（供落地页标签区错误态展示；成功清零） */
+  @Trace trendingLoadFailed: boolean = false;
+  /** 推荐标签加载中标记（供落地页标签区加载指示） */
+  @Trace trendingLoading: boolean = false;
+  /** 搜索结果加载失败标记（供结果区错误态展示；成功清零） */
+  @Trace resultLoadFailed: boolean = false;
+  /** 搜索结果加载失败的错误详情 */
+  @Trace resultLoadError: string = '';
+  /** 搜索请求进行中标记（供结果区加载指示；重试时恢复首载加载样式） */
+  @Trace isSearching: boolean = false;
+
   private IllustNextUrl: string = '';
   private novelNextUrl: string = '';
   private userNextUrl: string = '';
@@ -104,7 +115,7 @@ class SearchViewModel implements IIllustSwiperProvider {
    */
   private resetSearchState() {
     // 强制将 searchType 对齐到当前全局模式
-    this.searchType = appSettings.novel_mode ? 'novel' : 'illust';
+    this.searchType = appSettings.app_mode === AppMode.NOVEL ? 'novel' : 'illust';
     // 清空所有搜索结果和翻页 URL
     this.resultIllusts = [];
     this.resultNovels = [];
@@ -128,10 +139,10 @@ class SearchViewModel implements IIllustSwiperProvider {
 
   /** 搜索历史归属模式：FANBOX 搜索语义独立，历史单独记录 */
   private historyMode(): 'illust' | 'novel' | 'fanbox' {
-    if (appSettings.fanbox_mode) {
+    if (appSettings.app_mode === AppMode.FANBOX) {
       return 'fanbox';
     }
-    return appSettings.novel_mode ? 'novel' : 'illust';
+    return appSettings.app_mode === AppMode.NOVEL ? 'novel' : 'illust';
   }
 
   // 获取数据库实例，实现懒加载
@@ -160,7 +171,7 @@ class SearchViewModel implements IIllustSwiperProvider {
     } catch (e) {
       logger.error('[DB_INIT] 加载搜索历史失败: ', e);
     }
-    if (appSettings.fanbox_mode) {
+    if (appSettings.app_mode === AppMode.FANBOX) {
       // FANBOX 模式：推荐标签走 tag.getFeatured（创作者精选标签合并），不请求 pixiv 热门标签
       this.trendingTags = [];
       await this.loadFanboxTrendingTags();
@@ -176,6 +187,8 @@ class SearchViewModel implements IIllustSwiperProvider {
    * 结果不足时用内置热词补位（纯文字格子）
    */
   private async loadFanboxTrendingTags(): Promise<void> {
+    this.trendingLoading = true;
+    this.trendingLoadFailed = false;
     try {
       const creators = await fanboxService.listRecommended(12);
       const seen = new Set<string>();
@@ -210,17 +223,22 @@ class SearchViewModel implements IIllustSwiperProvider {
       logger.info(`loadFanboxTrendingTags: ${merged.length} tags`);
     } catch (e) {
       logger.error(`加载 FANBOX 推荐标签失败: ${JSON.stringify(e)}`);
+      this.trendingLoadFailed = true;
+    } finally {
+      this.trendingLoading = false;
     }
   }
 
   /** 拉取推荐标签；retry 为 true 时失败 2.5s 后自动重试一次（兜底冷启动网络抖动） */
   async loadTrendingTags(retry: boolean = false): Promise<void> {
+    this.trendingLoading = true;
+    this.trendingLoadFailed = false;
     try {
       // 按发起时的模式请求；请求期间模式被再次切换（快速双切）时丢弃过期标签
       // （新模式的 loadTrendingTags 已在路上的场景由 loadData 重入覆盖）
-      const modeAtStart = appSettings.novel_mode;
+      const modeAtStart = appSettings.app_mode === AppMode.NOVEL;
       const tags = modeAtStart ? await pixiv.getNovelTrendTags() : await pixiv.getTrendingTags();
-      if (appSettings.novel_mode === modeAtStart) {
+      if (appSettings.app_mode === AppMode.NOVEL === modeAtStart) {
         this.trendingTags = tags;
       } else {
         logger.info('丢弃过期热门标签响应：请求期间模式已切换');
@@ -232,8 +250,21 @@ class SearchViewModel implements IIllustSwiperProvider {
           setTimeout(() => resolve(), 2500);
         });
         await this.loadTrendingTags(false);
+      } else {
+        this.trendingLoadFailed = true;
       }
+    } finally {
+      this.trendingLoading = false;
     }
+  }
+
+  /** 落地页推荐标签重试入口（按当前模式分发；供标签区错误态重试按钮） */
+  async retryTrendingLoad(): Promise<void> {
+    if (appSettings.app_mode === AppMode.FANBOX) {
+      await this.loadFanboxTrendingTags();
+      return;
+    }
+    await this.loadTrendingTags();
   }
 
   /** 组装服务端过滤参数（热门排序交给调用方做回退处理） */
@@ -298,10 +329,15 @@ class SearchViewModel implements IIllustSwiperProvider {
   private async searchIllustWithFallback(word: string): Promise<PixivListResult> {
     const options = this.buildSearchOptions();
     try {
-      return await pixiv.searchIllust(word, undefined, options);
+      const result = await pixiv.searchIllust(word, undefined, options);
+      this.resultLoadFailed = false;
+      this.resultLoadError = '';
+      return result;
     } catch (e) {
       if (this.advFilter.sort !== 'popular') {
         logger.error(`搜索插画失败: ${JSON.stringify(e)}`);
+        this.resultLoadFailed = true;
+        this.resultLoadError = e instanceof Error ? e.message : JSON.stringify(e);
         return { illusts: [], next_url: null };
       }
       logger.info('popular_desc 请求失败，回退收藏数过滤');
@@ -314,10 +350,15 @@ class SearchViewModel implements IIllustSwiperProvider {
   private async searchNovelWithFallback(word: string): Promise<PixivListResult> {
     const options = this.buildSearchOptions();
     try {
-      return await pixiv.searchNovel(word, undefined, options);
+      const result = await pixiv.searchNovel(word, undefined, options);
+      this.resultLoadFailed = false;
+      this.resultLoadError = '';
+      return result;
     } catch (e) {
       if (this.advFilter.sort !== 'popular') {
         logger.error(`搜索小说失败: ${JSON.stringify(e)}`);
+        this.resultLoadFailed = true;
+        this.resultLoadError = e instanceof Error ? e.message : JSON.stringify(e);
         return { novels: [], next_url: null };
       }
       logger.info('novel popular_desc 请求失败，回退收藏数过滤');
@@ -331,8 +372,11 @@ class SearchViewModel implements IIllustSwiperProvider {
     this.showSuggestions = false
 
     // FANBOX 模式：搜索 FANBOX 创作者
-    if (appSettings.fanbox_mode) {
+    if (appSettings.app_mode === AppMode.FANBOX) {
       if (!force && this.keyword === this.lastSearchedFanboxKeyword) return;
+      this.resultLoadFailed = false;
+      this.resultLoadError = '';
+      this.isSearching = true;
       try {
         const page = await fanboxService.searchCreators(this.keyword, 0);
         this.fanboxCreators = page.items;
@@ -340,6 +384,10 @@ class SearchViewModel implements IIllustSwiperProvider {
         this.lastSearchedFanboxKeyword = this.keyword;
       } catch (e) {
         logger.error(`[FANBOX 创作者搜索失败] ${JSON.stringify(e)}`);
+        this.resultLoadFailed = true;
+        this.resultLoadError = e instanceof Error ? e.message : JSON.stringify(e);
+      } finally {
+        this.isSearching = false;
       }
       return;
     }
@@ -352,6 +400,9 @@ class SearchViewModel implements IIllustSwiperProvider {
     }
     if (!shouldRequest) return;
 
+    this.resultLoadFailed = false;
+    this.resultLoadError = '';
+    this.isSearching = true;
     try {
       if (this.searchType === 'illust') {
         const data = await this.searchIllustWithFallback(this.keyword);
@@ -372,7 +423,18 @@ class SearchViewModel implements IIllustSwiperProvider {
         this.userNextUrl = data.next_url || '';
         this.lastSearchedUserKeyword = this.keyword;
       }
-    } catch (e) { logger.error(`[搜索异常] ${JSON.stringify(e)}`); }
+    } catch (e) {
+      logger.error(`[搜索异常] ${JSON.stringify(e)}`);
+      this.resultLoadFailed = true;
+      this.resultLoadError = e instanceof Error ? e.message : JSON.stringify(e);
+    } finally {
+      this.isSearching = false;
+    }
+  }
+
+  /** 搜索结果重试入口（供结果区错误态重试按钮；失败时 lastSearchedXxx 未更新，重发当前关键词） */
+  retryLastSearch(): void {
+    this.doSearch(true);
   }
 
   // 加载更多
@@ -380,7 +442,7 @@ class SearchViewModel implements IIllustSwiperProvider {
     if (this.isLoadingMore) return; // 防抖
 
     // FANBOX 模式：加载更多创作者
-    if (appSettings.fanbox_mode) {
+    if (appSettings.app_mode === AppMode.FANBOX) {
       if (this.fanboxNextPage < 0 || this.lastSearchedFanboxKeyword.length === 0) {
         if (this.fanboxCreators.length > 0) {
           toastUtil.showToast({ message: $r('app.string.search_not_tips') });
@@ -459,7 +521,7 @@ class SearchViewModel implements IIllustSwiperProvider {
     })
     if (!text) return;
     // FANBOX 模式：creatorId 为字符串，无纯数字 ID 跳转语义，直接关键词搜索创作者
-    if (appSettings.fanbox_mode) {
+    if (appSettings.app_mode === AppMode.FANBOX) {
       this.doSearch(force);
       return;
     }
@@ -519,7 +581,7 @@ class SearchViewModel implements IIllustSwiperProvider {
 
   updateSuggestions(input: string) {
     // FANBOX 模式：无标签联想数据源，不展示搜索建议
-    if (appSettings.fanbox_mode) {
+    if (appSettings.app_mode === AppMode.FANBOX) {
       this.showSuggestions = false;
       this.suggestions = [];
       return;
@@ -535,10 +597,10 @@ class SearchViewModel implements IIllustSwiperProvider {
     this.debounceTimerId = setTimeout(() => {
       const tags = this.trendingTags || [];
       const resultList = generateSuggestions(input.trim(), tags, [
-        toastUtil.getResourceString(appSettings.novel_mode
+        toastUtil.getResourceString(appSettings.app_mode === AppMode.NOVEL
           ? $r('app.string.jump_novel') : $r('app.string.jump_illusst')),
         toastUtil.getResourceString($r('app.string.jump_user')),
-        toastUtil.getResourceString($r('app.string.search'))], appSettings.novel_mode);
+        toastUtil.getResourceString($r('app.string.search'))], appSettings.app_mode === AppMode.NOVEL);
       this.suggestions = resultList;
     }, 300);
   }

@@ -8,7 +8,7 @@ import { CustomItemInfo, ItemActionType,
 import { UserDetailParams } from '../common/entity/UserDetailEntity';
 import { maskEmail } from '../common/utils/MaskEmail';
 import { CustomListItem } from '../components/CusItemBuilder';
-import { appSettings, UISettings } from '../common/entity/SettingsModel';
+import { appSettings, AppMode, UISettings } from '../common/entity/SettingsModel';
 import { CustomContentDialog } from '@kit.ArkUI';
 import { ButtonOptions } from '@ohos.arkui.advanced.Dialog';
 
@@ -79,7 +79,7 @@ export struct More {
         }
       }),
       // 小说追更（仅小说模式显示）
-      ...(appSettings.novel_mode ? [new CustomItemInfo({
+      ...(appSettings.app_mode === AppMode.NOVEL ? [new CustomItemInfo({
         symbol: $r('sys.symbol.book'),
         title: $r('app.string.novel_watch'),
         type: ItemActionType.ROUTER_BLANK,
@@ -111,7 +111,7 @@ export struct More {
       // 功能
       new CustomItemInfo({ id: 'function', title: $r('app.string.function'), type: ItemActionType.GROUP }),
       // 模式快速切换：显示当前模式之外的另外两个（插画 / 小说 / FANBOX 三选一互切）
-      ...(appSettings.fanbox_mode ? [
+      ...(appSettings.app_mode === AppMode.FANBOX ? [
         // FANBOX 模式下：插画 / 小说
         new CustomItemInfo({
           symbol: $r('sys.symbol.bookmark_picture'),
@@ -119,7 +119,7 @@ export struct More {
           type: ItemActionType.ROUTER_BLANK,
           id: 'illust_mode',
           onChange: () => {
-            moreVM.switchToIllustMode()
+            moreVM.switchToAppMode(AppMode.ILLUST)
           }
         }),
         new CustomItemInfo({
@@ -128,18 +128,18 @@ export struct More {
           type: ItemActionType.ROUTER_BLANK,
           id: 'novel_mode',
           onChange: () => {
-            moreVM.switchToNovelMode()
+            moreVM.switchToAppMode(AppMode.NOVEL)
           }
         })
       ] : [
         // 插画/小说模式下：另一个内容模式 + FANBOX
         new CustomItemInfo({
-          symbol: !appSettings.novel_mode ? $r('sys.symbol.list_book') : $r('sys.symbol.bookmark_picture'),
-          title: appSettings.novel_mode ? $r('app.string.illust') : $r('app.string.novel'),
+          symbol: appSettings.app_mode !== AppMode.NOVEL ? $r('sys.symbol.list_book') : $r('sys.symbol.bookmark_picture'),
+          title: appSettings.app_mode === AppMode.NOVEL ? $r('app.string.illust') : $r('app.string.novel'),
           type: ItemActionType.ROUTER_BLANK,
           id: 'novel_mode',
           onChange: () => {
-            moreVM.switchMode()
+            moreVM.switchToAppMode(appSettings.app_mode === AppMode.NOVEL ? AppMode.ILLUST : AppMode.NOVEL)
           }
         }),
         new CustomItemInfo({
@@ -148,7 +148,7 @@ export struct More {
           type: ItemActionType.ROUTER_BLANK,
           id: 'fanbox_mode',
           onChange: () => {
-            moreVM.switchToFanboxMode()
+            moreVM.switchToAppMode(AppMode.FANBOX)
           }
         })
       ]),

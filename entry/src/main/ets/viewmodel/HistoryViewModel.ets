@@ -2,7 +2,7 @@ import { IIllustSwiperProvider } from '../common/entity/DetailEntity';
 import IllustHistoryInfo from '../common/entity/IllustHistoryInfo';
 import NovelHistoryInfo from '../common/entity/NovelHistoryInfo';
 import FanboxHistoryInfo from '../common/entity/FanboxHistoryInfo';
-import { appSettings } from '../common/entity/SettingsModel';
+import { appSettings, AppMode } from '../common/entity/SettingsModel';
 import { IllustHistoryTable } from '../common/utils/database/impl/IllustHistoryDao';
 import { NovelHistoryTable } from '../common/utils/database/impl/NovelHistoryDao';
 import { FanboxHistoryTable } from '../common/utils/database/impl/FanboxHistoryDao';
@@ -45,11 +45,11 @@ export class HistoryViewModel implements IIllustSwiperProvider {
   }
 
   private isFanboxMode(): boolean {
-    return appSettings.fanbox_mode;
+    return appSettings.app_mode === AppMode.FANBOX;
   }
 
   private isNovelMode(): boolean {
-    return appSettings.novel_mode && !appSettings.fanbox_mode;
+    return appSettings.app_mode === AppMode.NOVEL;
   }
 
   // SwiperProvider 接口实现

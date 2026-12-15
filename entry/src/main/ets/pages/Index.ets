@@ -20,12 +20,13 @@ import { More } from './More';
 import { FanboxCreatorsTab } from '../view/fanbox/FanboxCreatorsPage';
 import { FanboxFollowingTab } from '../view/fanbox/FanboxFollowingPage';
 import { createLogger } from '../common/utils/Logger';
-import { appSettings, UISettings } from '../common/entity/SettingsModel';
+import { appSettings, AppMode, UISettings } from '../common/entity/SettingsModel';
 import { motion } from '@kit.MultimodalAwarenessKit';
 import { HoldingHandleUtil } from '../common/utils/HoldingHandleUtil';
 import { KeyCode } from '@kit.InputKit';
 import { batchSelect } from '../components/BatchSelect';
 import { globalCover, GlobalCoverHost } from '../components/GlobalCover';
+import { ContinuationUtil } from '../common/utils/ContinuationUtil';
 
 
 const logger = createLogger('Index')
@@ -89,6 +90,10 @@ struct Index {
         .hideTitleBar(true)
         .mode(NavigationMode.Stack)
         .transition(TransitionEffect.OPACITY)
+        // 应用接续：导航挂载后消费待恢复页面（冷启动/登录后到达）
+        .onAppear(() => {
+          ContinuationUtil.takePendingAndRestore();
+        })
         // TODO 实现图片流一镜到底转场
         /*      .customNavContentTransition((from: NavContentInfo, to: NavContentInfo, operation: NavigationOperation) => {
                 if ((!from || !to) || (!from.name || !to.name) || (!from.navDestinationId || !to.navDestinationId)) {
@@ -215,7 +220,7 @@ struct Index {
               .height(40);
           }
           Stack() {
-            if (appSettings.fanbox_mode) {
+            if (appSettings.app_mode === AppMode.FANBOX) {
               Home()
                 .visibility(PixState.currentTab === 0 ? Visibility.Visible : Visibility.Hidden)
               FanboxCreatorsTab()
@@ -257,6 +262,8 @@ struct Index {
       .height('100%')
       .onAppear(() => {
         PixState.currentTab = Number(UISettings.main_show)
+        // 应用接续：PC 窗口模式导航挂载后消费待恢复页面
+        ContinuationUtil.takePendingAndRestore();
       })
     }
     .hideToolBar(true)
@@ -455,7 +462,7 @@ struct Index {
   }
   @Builder
   TabContentBuilder(index: number) {
-    if (appSettings.fanbox_mode) {
+    if (appSettings.app_mode === AppMode.FANBOX) {
       if (index == 0) {
         Home()
       } else if (index == 1) {
@@ -482,7 +489,7 @@ struct Index {
 
   getTabList(): TabBuild[] {
     // FANBOX 模式：Tab1/Tab2 换为创作者/关注（FANBOX 无排行榜与收藏）
-    if (appSettings.fanbox_mode) {
+    if (appSettings.app_mode === AppMode.FANBOX) {
       const fanboxTabs: TabBuild[] = [
         { name: 'home', title: $r('app.string.home'), icon: $r('sys.symbol.house'), icon_fill: $r('sys.symbol.house_fill') },
         { name: 'creators', title: $r('app.string.fanbox_tab_creators'), icon: $r('sys.symbol.person_2'), icon_fill: $r('sys.symbol.person_2') },

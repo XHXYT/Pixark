@@ -17,6 +17,10 @@
       "value": "请求网络权限"
     },
     {
+      "name": "permission_reason_DISTRIBUTED_DATASYNC",
+      "value": "在不同设备间同步账号登录状态"
+    },
+    {
       "name": "home",
       "value": "主页"
     },
@@ -755,6 +759,38 @@
     {
       "name": "swiper_browsing",
       "value": "横向切换浏览"
+    },
+    {
+      "name": "app_continuation",
+      "value": "应用接续"
+    },
+    {
+      "name": "app_continuation_sub",
+      "value": "在其他设备上接续当前浏览的详情页；关闭后本机不再发起或响应接续"
+    },
+    {
+      "name": "login_settings",
+      "value": "设置"
+    },
+    {
+      "name": "account_sync",
+      "value": "跨设备数据同步"
+    },
+    {
+      "name": "account_sync_sub",
+      "value": "在同账号组网设备间同步 Pixiv 登录状态，新设备可免登录"
+    },
+    {
+      "name": "account_sync_no_device",
+      "value": "未发现可同步的组网设备"
+    },
+    {
+      "name": "account_sync_started",
+      "value": "已向 %d 台设备发起同步"
+    },
+    {
+      "name": "account_sync_no_permission",
+      "value": "未授予同步权限，无法跨设备同步"
     },
     {
       "name": "browse",
@@ -2180,6 +2216,46 @@
     {
       "name": "fanbox_file_not_found_or_saved",
       "value": "文件不存在或已保存"
+    },
+    {
+      "name": "token_input_placeholder",
+      "value": "请输入 Refresh Token"
+    },
+    {
+      "name": "token_login_button",
+      "value": "使用 Token 登录"
+    },
+    {
+      "name": "token_empty_toast",
+      "value": "请输入 Token"
+    },
+    {
+      "name": "token_invalid_toast",
+      "value": "Token 无效或已过期"
+    },
+    {
+      "name": "token_get_guide",
+      "value": "获取 Token 方法"
+    },
+    {
+      "name": "token_guide_step1",
+      "value": "在浏览器中登录 Pixiv"
+    },
+    {
+      "name": "token_guide_step2",
+      "value": "打开浏览器开发者工具 (F12)"
+    },
+    {
+      "name": "token_guide_step3",
+      "value": "访问下方回调地址（响应报错属正常现象）"
+    },
+    {
+      "name": "token_guide_step4",
+      "value": "在响应中找到 refresh_token"
+    },
+    {
+      "name": "copy",
+      "value": "复制"
     }
   ]
 }

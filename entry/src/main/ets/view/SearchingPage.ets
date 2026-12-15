@@ -7,10 +7,11 @@ import { toastUtil } from '../common/utils/ToastUtils';
 import { searchVM, SearchAdvancedFilter } from '../viewmodel/SearchViewModel';
 import { NaviContainer } from '../components/NaviContainer';
 import { PixivIllust, PixivNovel } from '../services/PixivTypes';
-import { appSettings } from '../common/entity/SettingsModel';
+import { appSettings, AppMode } from '../common/entity/SettingsModel';
 import { NovelListView } from '../components/NovelListView';
 import { FanboxCreatorCard } from '../components/FanboxCards';
 import { FanboxCreatorItem } from '../services/fanbox/FanboxModels';
+import { ErrorStateView } from '../components/ErrorStateView';
 
 /** 过滤胶囊（高级搜索面板用） */
 @ComponentV2
@@ -116,7 +117,7 @@ export default struct SearchingPage {
   }
 
   private get searchTypeItems(): SegmentButtonV2Items {
-    return appSettings.novel_mode
+    return appSettings.app_mode === AppMode.NOVEL
       ? new SegmentButtonV2Items([{ text: $r('app.string.novel') }, { text: $r('app.string.user_author') }])
       : new SegmentButtonV2Items([{ text: $r('app.string.illust') }, { text:$r('app.string.user_author') }]);
   }
@@ -189,7 +190,7 @@ export default struct SearchingPage {
             searchVM.updateSuggestions(value)
           })
         // 高级过滤入口（仅作品搜索显示；FANBOX 创作者搜索无过滤）
-        if (!appSettings.fanbox_mode && searchVM.searchType !== 'user') {
+        if (appSettings.app_mode !== AppMode.FANBOX && searchVM.searchType !== 'user') {
           Stack({ alignContent: Alignment.TopEnd }) {
             Button({ type: ButtonType.Circle, stateEffect: false }) {
               SymbolGlyph($r('sys.symbol.funnel'))
@@ -249,7 +250,7 @@ export default struct SearchingPage {
                   type = 'user';
                 } else if (item.type === 'keyword_search') {
                   // 如果是普通关键词搜索，根据当前全局模式决定搜什么
-                  type = appSettings.novel_mode ? 'novel' : 'illust';
+                  type = appSettings.app_mode === AppMode.NOVEL ? 'novel' : 'illust';
                 }
                 searchVM.handleSearchInput(item.value, type, true);
               })
@@ -264,7 +265,7 @@ export default struct SearchingPage {
           left: PixState.PageMarginValue,
           right: PixState.PageMarginValue
         }))
-      } else if (appSettings.fanbox_mode) {
+      } else if (appSettings.app_mode === AppMode.FANBOX) {
         // FANBOX 模式：创作者搜索结果
         this.FanboxCreatorResults()
       } else {
@@ -276,7 +277,7 @@ export default struct SearchingPage {
             onItemClicked: (tab) => {
               this.searchTypeSelectedIndex = tab
               if (tab == 0) {
-                searchVM.searchType = appSettings.novel_mode ? 'novel' : 'illust'
+                searchVM.searchType = appSettings.app_mode === AppMode.NOVEL ? 'novel' : 'illust'
               } else {
                 searchVM.searchType = 'user'
               }
@@ -295,7 +296,32 @@ export default struct SearchingPage {
           right: PixState.PageMarginValue
         }))
 
-        if (this.searchTypeSelectedIndex == 0) {
+        // 搜索进行中且无结果：加载指示（重试/首载同款）
+        if (searchVM.isSearching && this.currentResultListEmpty()) {
+          Column({ space: 12 }) {
+            LoadingProgress()
+              .width(36)
+              .height(36)
+              .color($r('sys.color.font_secondary'))
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .justifyContent(FlexAlign.Center)
+        }
+        // 搜索失败且无结果：错误态 + 重试（重发当前关键词）
+        else if (searchVM.resultLoadFailed && this.currentResultListEmpty()) {
+          Column() {
+            ErrorStateView({
+              message: $r('app.string.loading_failed'),
+              detail: searchVM.resultLoadError,
+              onRetry: () => {
+                searchVM.retryLastSearch()
+              }
+            })
+          }
+          .width('100%')
+          .layoutWeight(1)
+        } else if (this.searchTypeSelectedIndex == 0) {
           if (searchVM.searchType === 'novel') {
             // 小说
             NovelListView({
@@ -375,7 +401,7 @@ export default struct SearchingPage {
     .gesture(
       PanGesture(this.panOptionL)
         .onActionStart((event: GestureEvent) => {
-          if (event && !appSettings.fanbox_mode) {
+          if (event && appSettings.app_mode !== AppMode.FANBOX) {
             toastUtil.animateTo({
               duration: 300,
               curve: Curve.EaseOut,
@@ -392,14 +418,14 @@ export default struct SearchingPage {
     .gesture(
       PanGesture(this.panOptionR)
         .onActionStart((event: GestureEvent) => {
-          if (event && !appSettings.fanbox_mode) {
+          if (event && appSettings.app_mode !== AppMode.FANBOX) {
             toastUtil.animateTo({
               duration: 300,
               curve: Curve.EaseOut,
               playMode: PlayMode.Normal,
             }, () => {
               this.searchTypeSelectedIndex = 0
-              searchVM.searchType = appSettings.novel_mode ? 'novel' : 'illust'
+              searchVM.searchType = appSettings.app_mode === AppMode.NOVEL ? 'novel' : 'illust'
               searchVM.doSearch(false)
             })
           }
@@ -407,10 +433,45 @@ export default struct SearchingPage {
     )
   }
 
+  /** 当前搜索类型的结果列表是否为空（供结果区错误态判定） */
+  private currentResultListEmpty(): boolean {
+    if (searchVM.searchType === 'novel') {
+      return searchVM.resultNovels.length === 0;
+    }
+    if (searchVM.searchType === 'user') {
+      return searchVM.resultUsers.length === 0;
+    }
+    return searchVM.resultIllusts.length === 0;
+  }
+
   /** FANBOX 创作者搜索结果列表（无结果显示输入提示） */
   @Builder
   FanboxCreatorResults() {
-    if (searchVM.fanboxCreators.length === 0) {
+    if (searchVM.fanboxCreators.length === 0 && searchVM.isSearching) {
+      // 搜索进行中：加载指示（重试/首载同款）
+      Column({ space: 12 }) {
+        LoadingProgress()
+          .width(36)
+          .height(36)
+          .color($r('sys.color.font_secondary'))
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .justifyContent(FlexAlign.Center)
+    } else if (searchVM.fanboxCreators.length === 0 && searchVM.resultLoadFailed) {
+      // 搜索失败：错误态 + 重试
+      Column() {
+        ErrorStateView({
+          message: $r('app.string.loading_failed'),
+          detail: searchVM.resultLoadError,
+          onRetry: () => {
+            searchVM.retryLastSearch()
+          }
+        })
+      }
+      .width('100%')
+      .layoutWeight(1)
+    } else if (searchVM.fanboxCreators.length === 0) {
       Column({ space: 12 }) {
         SymbolGlyph($r('sys.symbol.curve_magnifyingglass'))
           .fontSize(36)

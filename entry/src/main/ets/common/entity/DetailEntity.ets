@@ -23,6 +23,10 @@ export interface NovelDetailParams {
   id: number;
   /** 历史页「继续阅读」快捷入口：详情加载完成后直接进入阅读模式 */
   autoEnterReading?: boolean;
+  /** 应用接续：源端阅读进度百分比（0-100，-1/缺省 = 无） */
+  contProgress?: number;
+  /** 应用接续：源端分页模式精确阅读位置（'p2:段:字'，空串/缺省 = 无） */
+  contPos?: string;
 }
 
 // 小说系列页传参

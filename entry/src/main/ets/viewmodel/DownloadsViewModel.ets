@@ -8,7 +8,7 @@ import { PixivIllust, PixivNovel, PixivTag } from "../services/PixivTypes";
 import { createLogger } from "../common/utils/Logger";
 import { photoAccessHelper } from "@kit.MediaLibraryKit";
 import { toastUtil } from "../common/utils/ToastUtils";
-import { appSettings } from "../common/entity/SettingsModel";
+import { appSettings, AppMode } from "../common/entity/SettingsModel";
 import { ImageUtils } from "../common/utils/ImageUtils";
 import { DEFAULT_IMAGE_HOST } from "../services/direct/NetworkModeState";
 import { pixiv } from "../services/PixivService";
@@ -98,9 +98,9 @@ export class DownloadsViewModel {
     // 模式过滤：FANBOX 模式只显示 FANBOX 图片下载记录（FANBOX 仅图片可触发下载）；
     // 小说模式显示小说记录+小说封面图记录+小说模式下下载的插画（带「插画」标记），
     // 插画模式只显示插画/图片记录（novel_mode/fanbox_mode 为 @Trace，切换模式自动刷新）
-    const modeFiltered = appSettings.fanbox_mode
+    const modeFiltered = appSettings.app_mode === AppMode.FANBOX
       ? this.tasks.filter(d => this.isFanboxRecord(d))
-      : appSettings.novel_mode
+      : appSettings.app_mode === AppMode.NOVEL
         ? this.tasks.filter(d => this.isNovelSideRecord(d))
         : this.tasks.filter(d => !this.isNovelRecord(d) && !this.isNovelCoverRecord(d) && !this.isFanboxRecord(d));
     const targetStatus = statusList[this.currentPage] ?? null;
@@ -111,9 +111,9 @@ export class DownloadsViewModel {
 
   /** 当前模式下可见的任务（批量操作范围与列表一致） */
   private get modeVisibleTasks(): DownloadRecordInfo[] {
-    return appSettings.fanbox_mode
+    return appSettings.app_mode === AppMode.FANBOX
       ? this.tasks.filter(d => this.isFanboxRecord(d))
-      : appSettings.novel_mode
+      : appSettings.app_mode === AppMode.NOVEL
         ? this.tasks.filter(d => this.isNovelSideRecord(d))
         : this.tasks.filter(d => !this.isNovelRecord(d) && !this.isNovelCoverRecord(d) && !this.isFanboxRecord(d));
   }
@@ -725,7 +725,7 @@ export class DownloadsViewModel {
       record.status = request.agent.State.COMPLETED;
       record.progress = 100;
       record.create_time = Date.now();
-      record.source_mode = appSettings.novel_mode ? 'novel' : '';
+      record.source_mode = appSettings.app_mode === AppMode.NOVEL ? 'novel' : '';
       await getDownloadRecordTable(this.context).insert(record);
       this.tasks.unshift(record);
       this.completedHandled.add(record.task_id);
@@ -1667,7 +1667,7 @@ export class DownloadsViewModel {
     record.task_id = `${DIRECT_TASK_PREFIX}${Date.now()}-${Math.floor(Math.random() * 100000)}`;
     record.illust_id = illustInfo.id;
     record.work_type = workType;
-    record.source_mode = appSettings.novel_mode ? 'novel' : '';
+    record.source_mode = appSettings.app_mode === AppMode.NOVEL ? 'novel' : '';
     record.page = pageIndex;
     record.title = illustInfo.title;
     record.artistName = illustInfo.user?.name;

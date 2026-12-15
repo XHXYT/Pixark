@@ -99,6 +99,18 @@ export class _UISettings {
 
 export const  UISettings: _UISettings = new _UISettings()
 
+/**
+ * 应用模式（单枚举统一管理，新增模式只需加枚举值 + 渲染/数据分支）
+ */
+export enum AppMode {
+  /** 插画模式 */
+  ILLUST = 'illust',
+  /** 小说模式 */
+  NOVEL = 'novel',
+  /** FANBOX 模式（独立会话，主界面五 Tab 换为 FANBOX 内容） */
+  FANBOX = 'fanbox'
+}
+
 @ObservedV2
 export class AppSettings {
 
@@ -129,15 +141,18 @@ export class AppSettings {
   /** FANBOX 下载自动导出（下载完成后按类型弹导出：图片/视频入相册，其余走文档选择器） */
   @Trace fanbox_auto_export: boolean = true
   @Trace show_thumbnail: boolean = false
-  @Trace novel_mode: boolean = false
-  /** FANBOX 应用模式（独立于 novel_mode，开启后主界面五个 Tab 换为 FANBOX 内容） */
-  @Trace fanbox_mode: boolean = false
+  /** 当前应用模式（唯一主状态：插画 / 小说 / FANBOX，切换模式只改这一个变量） */
+  @Trace app_mode: AppMode = AppMode.ILLUST
   /** 以图搜图用 WebView 打开 SauceNAO（关闭则用原生结果页） */
   @Trace use_saucenao_webview: boolean = false
   /** 以图搜图默认源（saucenao / iqdb / ascii2d，进入搜图页时恢复） */
   @Trace image_search_source: string = 'saucenao'
   /** 屏蔽功能总开关（关闭后所有屏蔽规则暂停生效） */
   @Trace mute_enabled: boolean = true
+  /** 应用接续总开关（关闭后本机不作为接续源/目标，对端接续图标隐藏） */
+  @Trace app_continuation: boolean = true
+  /** 账号数据跨设备同步开关（同账号组网设备间同步 Pixiv 登录状态，默认关闭） */
+  @Trace account_sync: boolean = false
 
   // 网络连接（对齐上游 PixEz：ech / compat / standard，默认标准模式）
   @Trace network_mode_auth: string = 'standard'
@@ -192,11 +207,20 @@ export class AppSettings {
     this.fanbox_home_shuffle = (json["fanbox_home_shuffle"] as boolean) ?? this.fanbox_home_shuffle;
     this.fanbox_auto_export = (json["fanbox_auto_export"] as boolean) ?? this.fanbox_auto_export;
     this.show_thumbnail = (json["show_thumbnail"] as boolean) ?? this.show_thumbnail;
-    this.novel_mode = (json["novel_mode"] as boolean) ?? this.novel_mode;
-    this.fanbox_mode = (json["fanbox_mode"] as boolean) ?? this.fanbox_mode;
+    // 应用模式：新版 app_mode 枚举优先；旧版 novel_mode/fanbox_mode 双布尔自动迁移
+    const savedAppMode = json["app_mode"] as AppMode;
+    if (savedAppMode === AppMode.ILLUST || savedAppMode === AppMode.NOVEL || savedAppMode === AppMode.FANBOX) {
+      this.app_mode = savedAppMode;
+    } else if (json["fanbox_mode"] === true) {
+      this.app_mode = AppMode.FANBOX;
+    } else if (json["novel_mode"] !== undefined) {
+      this.app_mode = (json["novel_mode"] === true) ? AppMode.NOVEL : AppMode.ILLUST;
+    }
     this.use_saucenao_webview = (json["use_saucenao_webview"] as boolean) ?? this.use_saucenao_webview;
     this.image_search_source = (json["image_search_source"] as string) ?? this.image_search_source;
     this.mute_enabled = (json["mute_enabled"] as boolean) ?? this.mute_enabled;
+    this.app_continuation = (json["app_continuation"] as boolean) ?? this.app_continuation;
+    this.account_sync = (json["account_sync"] as boolean) ?? this.account_sync;
     this.network_mode_auth = (json["network_mode_auth"] as string) ?? this.network_mode_auth;
     this.network_mode_api = (json["network_mode_api"] as string) ?? this.network_mode_api;
     this.picture_source = (json["picture_source"] as string) ?? this.picture_source;
@@ -235,7 +259,7 @@ export class AppSettings {
     this.save();
   }
 
-  @Monitor('swiper_browsing', 'fanbox_home_shuffle', 'fanbox_auto_export', 'show_thumbnail', 'rank_modes', 'novel_rank_modes', 'novel_mode', 'fanbox_mode', 'show_illust_title', 'image_cache_limit_mb', 'use_saucenao_webview', 'image_search_source', 'mute_enabled')
+  @Monitor('swiper_browsing', 'fanbox_home_shuffle', 'fanbox_auto_export', 'show_thumbnail', 'rank_modes', 'novel_rank_modes', 'app_mode', 'show_illust_title', 'image_cache_limit_mb', 'use_saucenao_webview', 'image_search_source', 'mute_enabled')
   public async save(): Promise<void> {
     try {
       const data: Record<string, Object> = {
@@ -260,11 +284,12 @@ export class AppSettings {
         "fanbox_home_shuffle": this.fanbox_home_shuffle,
         "fanbox_auto_export": this.fanbox_auto_export,
         "show_thumbnail": this.show_thumbnail,
-        "novel_mode": this.novel_mode,
-        "fanbox_mode": this.fanbox_mode,
+        "app_mode": this.app_mode,
         "use_saucenao_webview": this.use_saucenao_webview,
         "image_search_source": this.image_search_source,
         "mute_enabled": this.mute_enabled,
+        "app_continuation": this.app_continuation,
+        "account_sync": this.account_sync,
         "network_mode_auth": this.network_mode_auth,
         "network_mode_api": this.network_mode_api,
         "picture_source": this.picture_source,
@@ -419,11 +444,12 @@ export class AppSettings {
       this.fanbox_auto_export = true;
       this.swiper_browsing = true;
       this.show_thumbnail = false;
-      this.novel_mode = false
-      this.fanbox_mode = false
+      this.app_mode = AppMode.ILLUST
       this.use_saucenao_webview = false
       this.image_search_source = 'saucenao'
       this.mute_enabled = true
+      this.app_continuation = true
+      this.account_sync = false
       this.network_mode_auth = 'standard';
       this.network_mode_api = 'standard';
       this.picture_source = DEFAULT_IMAGE_HOST;

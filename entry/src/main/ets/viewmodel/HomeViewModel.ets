@@ -6,7 +6,7 @@ import { toastUtil } from '../common/utils/ToastUtils';
 import { MockData } from '../services/MockData';
 import { pixiv } from '../services/PixivService';
 import { IIllustSwiperProvider, NovelDetailParams } from '../common/entity/DetailEntity';
-import { appSettings } from '../common/entity/SettingsModel';
+import { appSettings, AppMode } from '../common/entity/SettingsModel';
 import { muteFilter } from '../services/MuteFilter';
 import { fanboxService, FanboxApiError, FanboxPostPage } from '../services/fanbox/FanboxService';
 import { FanboxPostItem, FanboxCreatorItem } from '../services/fanbox/FanboxModels';
@@ -65,6 +65,11 @@ class HomeViewModel implements IIllustSwiperProvider {
   private fanboxStartCursor: string = '';
   private fanboxStartFixed: boolean = false;
 
+  // 已落地数据归属的应用模式。模式切换事件经 emitter 异步投递，从 appSettings 翻转到 resetAndLoad
+  // 之间存在渲染窗口（新模式 + 旧数据/旧游标），期间外层 List 布局重建会误触 onReachEnd，
+  // 误报"没有更多推荐"。归属模式与当前设置不一致时一律静默拒绝翻页。
+  private loadedAppMode: AppMode = AppMode.ILLUST;
+
   listScroller: Scroller = new Scroller();
 
   get nestedScrollOptions(): NestedScrollOptions {
@@ -72,12 +77,12 @@ class HomeViewModel implements IIllustSwiperProvider {
   }
 
   get illustIds(): number[] {
-    if (appSettings.novel_mode) return this.recommendedNovels.map(i => i.id);
+    if (appSettings.app_mode === AppMode.NOVEL) return this.recommendedNovels.map(i => i.id);
     return this.recommendedIllusts.map(i => i.id);
   }
 
   get hasMore(): boolean {
-    if (appSettings.novel_mode) return !!this.nextRecommendedNovelUrl;
+    if (appSettings.app_mode === AppMode.NOVEL) return !!this.nextRecommendedNovelUrl;
     return !!this.nextRecommendedUrl;
   }
 
@@ -95,27 +100,27 @@ class HomeViewModel implements IIllustSwiperProvider {
     this.isRefreshing = true
     try {
       // FANBOX 模式：首页走 FANBOX 通道（推荐创作者 + 关注流），不依赖 pixiv 登录态
-      if (appSettings.fanbox_mode) {
+      if (appSettings.app_mode === AppMode.FANBOX) {
         return await this.loadFanboxHomeData(fromRefresh);
       }
       if (!pixiv.isLogin() && !PixState.isTest) return true;
 
         // 快速双切模式时，在途响应对应的是旧模式：丢弃并按新模式重载，防止数据串台/空列表
         for (let attempt = 0; attempt < 3; attempt++) {
-          const modeAtStart = appSettings.novel_mode;
+          const modeAtStart: AppMode = appSettings.app_mode;
           // 构建并发任务：亮点 + 推荐作者 + (插画推荐 或者 小说推荐)
           // 小说模式无独立作者推荐接口（/v1/user/recommended 为插画向），
           // 跳过该请求，推荐作者改为从推荐小说作者中随机抽样
-          const userTask: Promise<SearchUserResult | null> = modeAtStart ? Promise.resolve(null) : pixiv.getUserRecommended();
+          const userTask: Promise<SearchUserResult | null> = modeAtStart === AppMode.NOVEL ? Promise.resolve(null) : pixiv.getUserRecommended();
           const tasks: [Promise<SpotlightResponse>, Promise<SearchUserResult | null>, Promise<PixivListResult>] = [
             pixiv.getSpotlight(),
             userTask,
-            modeAtStart ? pixiv.getNovelRecommended() : pixiv.getRecommended(true)
+            modeAtStart === AppMode.NOVEL ? pixiv.getNovelRecommended() : pixiv.getRecommended(true)
           ];
 
           const results = await Promise.all(tasks);
           // 请求期间模式被再次切换：丢弃过期响应，按新模式重试
-          if (appSettings.novel_mode !== modeAtStart && attempt < 2) {
+          if (appSettings.app_mode !== modeAtStart && attempt < 2) {
             continue;
           }
 
@@ -124,7 +129,7 @@ class HomeViewModel implements IIllustSwiperProvider {
 
           // 处理推荐插画 / 小说（按发起请求时的模式归位，避免跨桶错位）
           const recData = results[2];
-          if (modeAtStart) {
+          if (modeAtStart === AppMode.NOVEL) {
             this.recommendedNovels = muteFilter.filterNovels(recData.novels || []);
             this.nextRecommendedNovelUrl = recData.next_url || '';
             this.recommendedUsers = this.deriveNovelAuthors(this.recommendedNovels);
@@ -137,6 +142,7 @@ class HomeViewModel implements IIllustSwiperProvider {
             this.nextRecommendedUrl = recData.next_url || '';
           }
           this.loadError = '';
+          this.loadedAppMode = modeAtStart;
           return true;
         }
         return true;
@@ -173,10 +179,11 @@ class HomeViewModel implements IIllustSwiperProvider {
     try {
       await Promise.all(tasks);
       // 请求期间退出 FANBOX 模式：丢弃过期响应（外层重试链会按新模式重载）
-      if (!appSettings.fanbox_mode) {
+      if (appSettings.app_mode !== AppMode.FANBOX) {
         return false;
       }
       this.loadError = '';
+      this.loadedAppMode = AppMode.FANBOX;
       return true;
     } catch (e) {
       const err = e as FanboxApiError;
@@ -283,7 +290,7 @@ class HomeViewModel implements IIllustSwiperProvider {
     try {
       const data = await pixiv.getNovelRecommended(this.nextRecommendedNovelUrl);
       // 请求期间切走小说模式：丢弃过期响应
-      if (!appSettings.novel_mode || appSettings.fanbox_mode) {
+      if (appSettings.app_mode !== AppMode.NOVEL) {
         return;
       }
       const novels = data.novels || [];
@@ -323,6 +330,10 @@ class HomeViewModel implements IIllustSwiperProvider {
   /** FANBOX 关注流翻页（去重合并） */
   async loadMoreFanboxPosts(): Promise<void> {
     if (this.fanboxIsLoadingMore || this.isRefreshing || this.fanboxNextUrl.length === 0) {
+      return;
+    }
+    // 模式切换窗口期：FANBOX 数据未按新模式落地，静默跳过
+    if (appSettings.app_mode !== this.loadedAppMode) {
       return;
     }
     this.fanboxIsLoadingMore = true;
@@ -371,14 +382,14 @@ class HomeViewModel implements IIllustSwiperProvider {
   async refreshRecommended() {
     if (this.isRefreshRecommend) return;
     // FANBOX 模式：双击刷新走整页重载（保持既有乱序起点）
-    if (appSettings.fanbox_mode) {
+    if (appSettings.app_mode === AppMode.FANBOX) {
       await this.loadHomeData(true);
       return;
     }
     try {
       this.isRefreshRecommend = true
       let data: PixivListResult;
-      if (appSettings.novel_mode) {
+      if (appSettings.app_mode === AppMode.NOVEL) {
         data = await pixiv.getNovelRecommended();
         this.recommendedNovels = muteFilter.filterNovels(data.novels || []);
         this.nextRecommendedNovelUrl = data.next_url || '';
@@ -398,15 +409,23 @@ class HomeViewModel implements IIllustSwiperProvider {
   }
 
   async loadMoreRecommended() {
-    if (this.isLoadingMore) return;
+    // 加载中/骨架屏期间外层 List 布局重建会误触 onReachEnd，静默跳过
+    if (this.isLoadingMore || this.isRefreshing || this.isInitialLoading) return;
+    // 模式切换窗口期（emitter 异步投递、resetAndLoad 未执行）：当前数据仍是旧模式的，静默跳过
+    if (appSettings.app_mode !== this.loadedAppMode) {
+      return;
+    }
     if (!this.hasMore) {
-      toastUtil.showToast({ message: $r('app.string.recommend_not_tips') });
+      // 模式切换清空列表/数据未就绪时的触底不是真正的"没有更多"，仅在已有内容时提示
+      if (this.recommendedIllusts.length > 0 || this.recommendedNovels.length > 0) {
+        toastUtil.showToast({ message: $r('app.string.recommend_not_tips') });
+      }
       return;
     }
     try {
       this.isLoadingMore = true;
 
-      if (appSettings.novel_mode) {
+      if (appSettings.app_mode === AppMode.NOVEL) {
         const data = await pixiv.getNovelRecommended(this.nextRecommendedNovelUrl);
         const newNovels = data.novels || [];
         this.nextRecommendedNovelUrl = data.next_url || '';

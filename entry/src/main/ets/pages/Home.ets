@@ -10,12 +10,13 @@ import { DetailPageParams, NovelDetailParams } from "../common/entity/DetailEnti
 import { CardUtil } from "../common/utils/CardUtil";
 import { WaterFlowView } from "../components/WaterFlowView";
 import { UserDetailParams } from "../common/entity/UserDetailEntity";
-import { appSettings } from "../common/entity/SettingsModel";
+import { appSettings, AppMode } from "../common/entity/SettingsModel";
 import { NovelListView } from "../components/NovelListView";
 import { SkeletonPlaceholder } from "../components/SkeletonPlaceholder";
 import { HomeBannerDisplayCount } from "../common/utils/breakpoint/BreakPoint";
 import { FanboxPostItem, FanboxCreatorItem, FanboxCreatorRouteParams } from "../services/fanbox/FanboxModels";
 import { FanboxPostListView } from "../components/FanboxPostListView";
+import { ErrorStateView } from "../components/ErrorStateView";
 
 const logger = createLogger('Home')
 
@@ -29,7 +30,7 @@ export struct Home {
   @Computed
   get bannerCards(): BannerCardData[] {
     const cards: BannerCardData[] = [];
-    if (appSettings.fanbox_mode) {
+    if (appSettings.app_mode === AppMode.FANBOX) {
       for (const item of homeViewModel.fanboxBannerItems) {
         const card = new BannerCardData();
         card.imageUrl = item.coverUrl;
@@ -40,7 +41,7 @@ export struct Home {
       return cards;
     }
     // 小说模式：推荐小说第 2 页（与主列表/搜索热门标签均不重复）
-    if (appSettings.novel_mode) {
+    if (appSettings.app_mode === AppMode.NOVEL) {
       for (const item of homeViewModel.novelBannerItems) {
         const card = new BannerCardData();
         card.imageUrl = item.coverUrl;
@@ -95,13 +96,13 @@ export struct Home {
               autoPlayInterval: 6000,
               cardMargin: PixState.widthBp < 2 ? PixState.PageMarginValue - 9 : 0,
               onCardClick: (index: number) => {
-                if (appSettings.fanbox_mode) {
+                if (appSettings.app_mode === AppMode.FANBOX) {
                   const item = homeViewModel.fanboxBannerItems[index];
                   if (item) {
                     PixState.pushPage('fanbox_creator',
                       new FanboxCreatorRouteParams(item.creator.creatorId, false), true);
                   }
-                } else if (appSettings.novel_mode) {
+                } else if (appSettings.app_mode === AppMode.NOVEL) {
                   // 小说模式轮播：进小说详情
                   const item = homeViewModel.novelBannerItems[index];
                   if (item) {
@@ -116,7 +117,7 @@ export struct Home {
                 }
               },
               onCardLongPress: (index: number) => {
-                if (!appSettings.fanbox_mode && !appSettings.novel_mode) {
+                if (appSettings.app_mode !== AppMode.FANBOX && appSettings.app_mode !== AppMode.NOVEL) {
                   // 长按轮播图进入 Pixivision 专题列表（更多数据页）
                   PixState.pushPage('spotlight_list', null, true);
                 }
@@ -125,10 +126,10 @@ export struct Home {
           }
 
           // 推荐作者 / FANBOX 精选创作者：标题同样 sticky 吸顶（FANBOX 模式无推荐创作者时整区隐藏）
-          if (!appSettings.fanbox_mode || homeViewModel.fanboxCreators.length > 0) {
+          if (appSettings.app_mode !== AppMode.FANBOX || homeViewModel.fanboxCreators.length > 0) {
             ListItemGroup({ header: this.SectionHeader(this.authorSectionTitle()) }) {
               ListItem() {
-                if (appSettings.fanbox_mode) {
+                if (appSettings.app_mode === AppMode.FANBOX) {
                   this.FanboxFeaturedCreators()
                 } else {
                   List({ space: 5 }) {
@@ -153,7 +154,7 @@ export struct Home {
                         const params: UserDetailParams = {
                           id: user.id,
                           user: user,
-                          worksType: appSettings.novel_mode ? 'novel' : 'illust'
+                          worksType: appSettings.app_mode === AppMode.NOVEL ? 'novel' : 'illust'
                         };
                         PixState.pushPage('user_detail', params, true);
                       })
@@ -173,9 +174,9 @@ export struct Home {
           ListItemGroup({ header: this.SectionHeader(this.contentSectionTitle()) }) {
             ListItem() {
               // 根据模式切换组件
-              if (appSettings.fanbox_mode) {
+              if (appSettings.app_mode === AppMode.FANBOX) {
                 this.FanboxHomeContent()
-              } else if (appSettings.novel_mode) {
+              } else if (appSettings.app_mode === AppMode.NOVEL) {
                 NovelListView({
                   contentEndOffset: 52,
                   nestedScroll: homeViewModel.nestedScrollOptions,
@@ -217,30 +218,13 @@ export struct Home {
   // 首页加载失败错误态
   @Builder
   HomeError() {
-    Column({ space: 14 }) {
-      SymbolGlyph($r('sys.symbol.wifi_slash'))
-        .fontSize(56)
-        .fontColor([$r('sys.color.font_tertiary')])
-      Text($r('app.string.loading_failed'))
-        .fontSize(16)
-        .fontColor($r('sys.color.font_secondary'))
-      // 具体错误信息，便于排查网络问题
-      Text(homeViewModel.loadError)
-        .fontSize(12)
-        .fontColor($r('sys.color.font_tertiary'))
-        .textAlign(TextAlign.Center)
-        .padding({ left: 40, right: 40 })
-      Button($r('app.string.retry'))
-        .controlSize(ControlSize.NORMAL)
-        .buttonStyle(ButtonStyleMode.NORMAL)
-        .margin({ top: 8 })
-        .onClick(() => {
-          homeViewModel.resetAndLoad()
-        })
-    }
-    .width('100%')
-    .height('100%')
-    .justifyContent(FlexAlign.Center)
+    ErrorStateView({
+      message: $r('app.string.loading_failed'),
+      detail: homeViewModel.loadError,
+      onRetry: () => {
+        homeViewModel.resetAndLoad()
+      }
+    })
   }
 
   /** FANBOX 精选创作者头像横滑区 */
@@ -381,16 +365,16 @@ export struct Home {
               Column({ space: 4 }) {
                 Row()
                 // FANBOX 精选创作者头像 56 圆形，插画推荐作者 50
-                  .borderRadius(appSettings.fanbox_mode ? 28 : 25)
-                  .width(appSettings.fanbox_mode ? 56 : 50)
-                  .height(appSettings.fanbox_mode ? 56 : 50)
+                  .borderRadius(appSettings.app_mode === AppMode.FANBOX ? 28 : 25)
+                  .width(appSettings.app_mode === AppMode.FANBOX ? 56 : 50)
+                  .height(appSettings.app_mode === AppMode.FANBOX ? 56 : 50)
                   .opacity(this.skeletonOpacity)
                   .backgroundColor($r('sys.color.comp_divider'))
                   .animation({ duration: 800, curve: Curve.EaseInOut })
                 Row()
                   .borderRadius(4)
-                  .width(appSettings.fanbox_mode ? 48 : 40)
-                  .height(appSettings.fanbox_mode ? 10 : 12)
+                  .width(appSettings.app_mode === AppMode.FANBOX ? 48 : 40)
+                  .height(appSettings.app_mode === AppMode.FANBOX ? 10 : 12)
                   .opacity(this.skeletonOpacity)
                   .backgroundColor($r('sys.color.comp_divider'))
                   .animation({ duration: 800, curve: Curve.EaseInOut })
@@ -456,7 +440,7 @@ export struct Home {
 
   /** 加载失败判断：主内容区是否为空（决定是否显示错误态） */
   private isMainContentEmpty(): boolean {
-    if (appSettings.fanbox_mode) {
+    if (appSettings.app_mode === AppMode.FANBOX) {
       return homeViewModel.fanboxPosts.length === 0;
     }
     return homeViewModel.recommendedIllusts.length === 0 && homeViewModel.recommendedNovels.length === 0;
@@ -470,7 +454,7 @@ export struct Home {
    * 形成无触摸参与的自维持翻页链。分页必须由外层触底驱动：用户视觉到达已加载内容底部才翻页。
    */
   private onOuterListReachEnd(): void {
-    if (appSettings.fanbox_mode) {
+    if (appSettings.app_mode === AppMode.FANBOX) {
       homeViewModel.loadMoreFanboxPosts();
       return;
     }
@@ -481,7 +465,7 @@ export struct Home {
 
   /** 作者区标题 */
   private authorSectionTitle(): ResourceStr {
-    if (appSettings.fanbox_mode) {
+    if (appSettings.app_mode === AppMode.FANBOX) {
       return $r('app.string.fanbox_featured_creators');
     }
     return $r('app.string.recommend_author');
@@ -489,10 +473,10 @@ export struct Home {
 
   /** 内容区标题 */
   private contentSectionTitle(): ResourceStr {
-    if (appSettings.fanbox_mode) {
+    if (appSettings.app_mode === AppMode.FANBOX) {
       return $r('app.string.fanbox_following_posts');
     }
-    return appSettings.novel_mode ? $r('app.string.recommend_novel') : $r('app.string.recommend_illust');
+    return appSettings.app_mode === AppMode.NOVEL ? $r('app.string.recommend_novel') : $r('app.string.recommend_illust');
   }
 
   // 点击处理逻辑

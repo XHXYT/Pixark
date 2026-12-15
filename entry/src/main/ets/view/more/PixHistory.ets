@@ -9,7 +9,7 @@ import NovelHistoryInfo from "../../common/entity/NovelHistoryInfo"
 import FanboxHistoryInfo from "../../common/entity/FanboxHistoryInfo"
 import { DetailPageParams, NovelDetailParams } from "../../common/entity/DetailEntity"
 import { toastUtil } from "../../common/utils/ToastUtils"
-import { appSettings } from "../../common/entity/SettingsModel"
+import { appSettings, AppMode } from "../../common/entity/SettingsModel"
 import { ResourceUtils } from "../../common/utils/ResourceUtil"
 
 @Builder
@@ -30,8 +30,8 @@ struct PixHistory {
 
   build() {
     NaviContainer({
-      title: ResourceUtils.getString(appSettings.fanbox_mode ? 'FANBOX' :
-        appSettings.novel_mode ? $r('app.string.novel') : $r('app.string.illust')) + ResourceUtils.getString($r('app.string.browse_history')),
+      title: ResourceUtils.getString(appSettings.app_mode === AppMode.FANBOX ? 'FANBOX' :
+        appSettings.app_mode === AppMode.NOVEL ? $r('app.string.novel') : $r('app.string.illust')) + ResourceUtils.getString($r('app.string.browse_history')),
       buttons: this.buttons(),
       content: () => { this.Content() },
       onReady: (ctx) => { this.pageStack = ctx.pathStack },
@@ -50,8 +50,8 @@ struct PixHistory {
     Column({ space: 8 }) {
       // 搜索栏
       Row() {
-        Search({ value: this.searchText, placeholder: appSettings.fanbox_mode ? $r('app.string.fanbox_history_search_placeholder') :
-          appSettings.novel_mode ? $r('app.string.search_novel_placeholder') : $r('app.string.search_illust_placeholder') })
+        Search({ value: this.searchText, placeholder: appSettings.app_mode === AppMode.FANBOX ? $r('app.string.fanbox_history_search_placeholder') :
+          appSettings.app_mode === AppMode.NOVEL ? $r('app.string.search_novel_placeholder') : $r('app.string.search_illust_placeholder') })
           .searchButton($r('app.string.search'))
           .textFont({ size: 14 })
           .height(40)
@@ -61,9 +61,9 @@ struct PixHistory {
       .width('100%')
       .padding({ left: PixState.PageMarginValue, right: PixState.PageMarginValue })
 
-      if (appSettings.fanbox_mode) {
+      if (appSettings.app_mode === AppMode.FANBOX) {
         this.FanboxListContent()
-      } else if (appSettings.novel_mode) {
+      } else if (appSettings.app_mode === AppMode.NOVEL) {
         this.NovelListContent()
       } else {
         this.IllustWaterFlowContent()

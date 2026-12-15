@@ -1,7 +1,7 @@
 import { pixiv } from '../services/PixivService';
 import { PixivIllust, PixivNovel } from '../services/PixivTypes';
 import { createLogger } from '../common/utils/Logger';
-import { appSettings } from '../common/entity/SettingsModel';
+import { appSettings, AppMode } from '../common/entity/SettingsModel';
 import { toastUtil } from '../common/utils/ToastUtils';
 import { FunctionConstants } from '../common/constants/FunctionConstants';
 import { RankTab } from '../common/entity/RankModel';
@@ -24,29 +24,33 @@ export class RankViewModel implements IIllustSwiperProvider {
   @Trace currentMode: string = 'day';
   @Trace currentDate: string = '';
   @Trace isLoading: boolean = false;
+  /** 首载失败标记（供页面错误态展示；成功清零） */
+  @Trace loadFailed: boolean = false;
+  /** 首载失败的错误详情（供页面错误态展示） */
+  @Trace loadError: string = '';
 
   @Trace editingModes: string[] = [];
   @Trace editingSelected: Set<string> = new Set();
 
   get illustIds(): number[] {
-    return appSettings.novel_mode ? this.rankNovels.map(n => n.id) : this.rankList.map(i => i.id);
+    return appSettings.app_mode === AppMode.NOVEL ? this.rankNovels.map(n => n.id) : this.rankList.map(i => i.id);
   }
 
   get hasMore(): boolean {
-    return appSettings.novel_mode ? !!this.nextNovelUrl : !!this.nextUrl;
+    return appSettings.app_mode === AppMode.NOVEL ? !!this.nextNovelUrl : !!this.nextUrl;
   }
 
   // 获取当前激活的 Tab 列表
   get activeTabs(): RankTab[] {
     // 根据模式选择对应的配置数组
-    const modes = appSettings.novel_mode
+    const modes = appSettings.app_mode === AppMode.NOVEL
       ? (appSettings.novel_rank_modes || Object.keys(FunctionConstants.NOVEL_RANK_MODES))
       : appSettings.rank_modes;
     return modes.map(key => {
       const tab = new RankTab();
       tab.key = key;
       // 根据模式取对应的 label
-      tab.label = appSettings.novel_mode
+      tab.label = appSettings.app_mode === AppMode.NOVEL
         ? (FunctionConstants.NOVEL_RANK_MODES[key] || key)
         : (FunctionConstants.ILLUST_RANK_MODES[key] || key);
       return tab;
@@ -54,12 +58,12 @@ export class RankViewModel implements IIllustSwiperProvider {
   }
 
   get isEmptyConfig(): boolean {
-    return appSettings.novel_mode ? appSettings.novel_rank_modes.length === 0 : appSettings.rank_modes.length === 0;
+    return appSettings.app_mode === AppMode.NOVEL ? appSettings.novel_rank_modes.length === 0 : appSettings.rank_modes.length === 0;
   }
 
   /** 按当前模式取榜单项显示名 */
   rankLabel(key: string): string {
-    return appSettings.novel_mode
+    return appSettings.app_mode === AppMode.NOVEL
       ? (FunctionConstants.NOVEL_RANK_MODES[key] || key)
       : (FunctionConstants.ILLUST_RANK_MODES[key] || key);
   }
@@ -79,7 +83,7 @@ export class RankViewModel implements IIllustSwiperProvider {
   async fetchRanking(showError: boolean = true): Promise<boolean> {
     // 切换模式时，如果当前 mode 不再支持，自动回退
     // 获取当前模式下的可用 modes (优先用用户自定义的，没有则用全量默认)
-    const supportedModes = appSettings.novel_mode
+    const supportedModes = appSettings.app_mode === AppMode.NOVEL
       ? (appSettings.novel_rank_modes || Object.keys(FunctionConstants.NOVEL_RANK_MODES))
       : (appSettings.rank_modes || Object.keys(FunctionConstants.ILLUST_RANK_MODES));
 
@@ -88,8 +92,10 @@ export class RankViewModel implements IIllustSwiperProvider {
       logger.debug(`[fetchRanking] 当前mode不支持，自动回退至: ${this.currentMode}`);
     }
 
-    if (this.isLoading) return true;
+    if (this.isLoading) return false;
     this.isLoading = true;
+    this.loadFailed = false;
+    this.loadError = '';
     this.rankList = [];
     this.rankNovels = [];
     this.nextUrl = '';
@@ -100,19 +106,19 @@ export class RankViewModel implements IIllustSwiperProvider {
     try {
       // 快速双切模式时，在途响应对应的是旧模式：丢弃并按新模式重载，防止串台/空列表
       for (let attempt = 0; attempt < 3; attempt++) {
-        const modeAtStart = appSettings.novel_mode;
+        const modeAtStart = appSettings.app_mode === AppMode.NOVEL;
         logger.debug(`[fetchRanking] 开始请求: mode=${this.currentMode}, date=${dateParam || '无'}, novelMode=${modeAtStart}`);
         if (modeAtStart) {
           const res = await pixiv.getNovelRanking(this.currentMode, dateParam);
           // 请求期间模式被再次切换：丢弃过期响应，按新模式重试
-          if (appSettings.novel_mode !== modeAtStart && attempt < 2) {
+          if (appSettings.app_mode === AppMode.NOVEL !== modeAtStart && attempt < 2) {
             continue;
           }
           this.rankNovels = muteFilter.filterNovels(res.novels || []);
           this.nextNovelUrl = res.next_url || '';
         } else {
           const res = await pixiv.getRanking(this.currentMode, dateParam);
-          if (appSettings.novel_mode !== modeAtStart && attempt < 2) {
+          if (appSettings.app_mode === AppMode.NOVEL !== modeAtStart && attempt < 2) {
             continue;
           }
           this.rankList = muteFilter.filterIllusts(res.illusts || []);
@@ -123,6 +129,8 @@ export class RankViewModel implements IIllustSwiperProvider {
       return true;
     } catch (e) {
       logger.error(`[fetchRanking] 请求失败: ${JSON.stringify(e)}`);
+      this.loadFailed = true;
+      this.loadError = e instanceof Error ? e.message : JSON.stringify(e);
       if (showError) {
         toastUtil.showToast({ message: '加载排行榜失败' });
       }
@@ -148,7 +156,7 @@ export class RankViewModel implements IIllustSwiperProvider {
     if (this.isLoading || !this.hasMore) return;
     this.isLoading = true;
     try {
-      if (appSettings.novel_mode) {
+      if (appSettings.app_mode === AppMode.NOVEL) {
         const res = await pixiv.getNovelRanking(this.currentMode, this.currentDate, this.nextNovelUrl);
         const newNovels = muteFilter.filterNovels(res.novels || []);
         this.rankNovels = [...this.rankNovels, ...newNovels];
@@ -168,11 +176,11 @@ export class RankViewModel implements IIllustSwiperProvider {
 
   // 编辑面板逻辑（按当前模式编辑对应的榜单配置）
   openEditMode() {
-    const allAvailableKeys = Object.keys(appSettings.novel_mode
+    const allAvailableKeys = Object.keys(appSettings.app_mode === AppMode.NOVEL
       ? FunctionConstants.NOVEL_RANK_MODES
       : FunctionConstants.ILLUST_RANK_MODES)
       .filter(key => appSettings.show_H || !key.includes('r18'));
-    const currentSelectedKeys = (appSettings.novel_mode ? appSettings.novel_rank_modes : appSettings.rank_modes)
+    const currentSelectedKeys = (appSettings.app_mode === AppMode.NOVEL ? appSettings.novel_rank_modes : appSettings.rank_modes)
       .filter(key => allAvailableKeys.includes(key));
     this.editingSelected = new Set(currentSelectedKeys);
     const unselectedKeys = allAvailableKeys.filter(key => !this.editingSelected.has(key));
@@ -196,7 +204,7 @@ export class RankViewModel implements IIllustSwiperProvider {
   saveModes() {
     const finalModes = this.editingModes.filter(key => this.editingSelected.has(key));
     if (finalModes.length === 0) { toastUtil.showToast({ message: '至少选择一个项目' }); return; }
-    if (appSettings.novel_mode) {
+    if (appSettings.app_mode === AppMode.NOVEL) {
       const isSame = finalModes.length === appSettings.novel_rank_modes.length
         && finalModes.every((value, index) => value === appSettings.novel_rank_modes[index]);
       if (isSame) return;

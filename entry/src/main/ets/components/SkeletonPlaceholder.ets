@@ -1,4 +1,4 @@
-import { appSettings } from "../common/entity/SettingsModel"
+import { appSettings, AppMode } from "../common/entity/SettingsModel"
 import { PixState } from "../entryability/AppState"
 import { ListColumnsTemplate, WaterFlowColumnsTemplate } from "../common/utils/breakpoint/BreakPoint"
 
@@ -14,7 +14,7 @@ export struct SkeletonPlaceholder {
   @Param blinkOpacity: number = 1
 
   build() {
-    if (appSettings.fanbox_mode) {
+    if (appSettings.app_mode === AppMode.FANBOX) {
       // FANBOX 关注流占位：投稿卡片（封面 + 标题行 + 头像/元信息行），结构同 FanboxPostCard
       List({ space: 12 }) {
         ForEach([1, 2, 3, 4, 5, 6], (index: number) => {
@@ -61,7 +61,7 @@ export struct SkeletonPlaceholder {
       .width('100%')
       .lanes(ListColumnsTemplate(PixState.widthBp), 12)
       .scrollBar(BarState.Off)
-    } else if (appSettings.novel_mode) {
+    } else if (appSettings.app_mode === AppMode.NOVEL) {
       // 小说列表占位：左侧封面 + 右侧标题/标签/作者行
       List({ space: 12 }) {
         ForEach([1, 2, 3, 4, 5, 6], (index: number) => {

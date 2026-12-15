@@ -3,7 +3,7 @@ import { PixState } from "../entryability/AppState";
 import { PixivIllust, PixivNovel, UserPreview } from "../services/PixivTypes";
 import { createLogger } from "../common/utils/Logger";
 import { pixiv } from "../services/PixivService";
-import { appSettings } from "../common/entity/SettingsModel";
+import { appSettings, AppMode } from "../common/entity/SettingsModel";
 
 const logger = createLogger('FavoriteViewModel');
 
@@ -57,6 +57,10 @@ class FavoriteViewModel implements IIllustSwiperProvider {
 
   // 最近一次 loadCurrentTabData 是否有子请求失败（供冷启动重试判断）
   private lastLoadFailed: boolean = false;
+  /** 最近一次加载失败标记（供页面错误态展示；成功清零） */
+  @Trace loadFailed: boolean = false;
+  /** 最近一次加载失败的错误详情（供页面错误态展示） */
+  @Trace loadError: string = '';
 
   // --- 生命周期 ---
   async onReady() {
@@ -77,11 +81,13 @@ class FavoriteViewModel implements IIllustSwiperProvider {
     if (this.isRefreshing) return true; // 防抖：如果正在刷新，不重复触发
     this.isRefreshing = true;
     this.lastLoadFailed = false;
+    this.loadFailed = false;
+    this.loadError = '';
     logger.debug('>>> 开始加载喜欢数据...');
     try {
       // 快速双切模式时，在途响应对应的是旧模式：丢弃并按新模式重载，防止串台/空列表
       for (let attempt = 0; attempt < 3; attempt++) {
-        const modeAtStart = appSettings.novel_mode;
+        const modeAtStart = appSettings.app_mode === AppMode.NOVEL;
         if (this.mainTabIndex === 0) {
           modeAtStart ? await this.loadTrendNovelData() : await this.loadTrendData();
         } else if (this.mainTabIndex === 1) {
@@ -90,7 +96,7 @@ class FavoriteViewModel implements IIllustSwiperProvider {
           await this.loadFollowData(); // 关注页不分小说/插画
         }
         // 关注页与模式无关；请求期间模式被再次切换时丢弃过期数据，按新模式重试
-        if (this.mainTabIndex === 2 || appSettings.novel_mode === modeAtStart || attempt >= 2) {
+        if (this.mainTabIndex === 2 || appSettings.app_mode === AppMode.NOVEL === modeAtStart || attempt >= 2) {
           break;
         }
       }
@@ -121,6 +127,9 @@ class FavoriteViewModel implements IIllustSwiperProvider {
     this.hasLoadedTrendNovels = false; this.hasLoadedCollectionNovels = false;
     this.lastFilterIndex = -1;
 
+    this.loadFailed = false;
+    this.loadError = '';
+
     this.isInitialLoading = true;
     this.loadCurrentTabData();
   }
@@ -132,7 +141,7 @@ class FavoriteViewModel implements IIllustSwiperProvider {
 
   // 动态判断当前列表是否还有更多数据
   get hasMore(): boolean {
-    if (appSettings.novel_mode) {
+    if (appSettings.app_mode === AppMode.NOVEL) {
       if (this.mainTabIndex === 0) {
         if (this.filterIndex === 0) return !!(this.nextTrendNovelUrlPublic || this.nextTrendNovelUrlPrivate);
         if (this.filterIndex === 1) return !!this.nextTrendNovelUrlPublic;
@@ -205,6 +214,8 @@ class FavoriteViewModel implements IIllustSwiperProvider {
       logger.debug(`[loadTrendData] Filter: ${this.filterIndex}, Loaded ${newData.length} items.`);
     } catch (e) {
       this.lastLoadFailed = true;
+      this.loadFailed = true;
+      this.loadError = e instanceof Error ? e.message : JSON.stringify(e);
       logger.error(`[loadTrendData] Failed: ${e.message}`);
     }
   }
@@ -246,6 +257,8 @@ class FavoriteViewModel implements IIllustSwiperProvider {
       logger.debug(`[loadCollectionData] Filter: ${this.filterIndex}, Loaded ${newData.length} items.`);
     } catch (e) {
       this.lastLoadFailed = true;
+      this.loadFailed = true;
+      this.loadError = e instanceof Error ? e.message : JSON.stringify(e);
       logger.error(`[loadCollectionData] Failed: ${e.message}`);
     }
   }
@@ -288,6 +301,8 @@ class FavoriteViewModel implements IIllustSwiperProvider {
       logger.debug(`[loadFollowData] Filter: ${this.filterIndex}, Loaded ${newData.length} users.`);
     } catch (e) {
       this.lastLoadFailed = true;
+      this.loadFailed = true;
+      this.loadError = e instanceof Error ? e.message : JSON.stringify(e);
       logger.error(`[loadFollowData] Failed: ${e.message}`);
     }
   }
@@ -317,7 +332,12 @@ class FavoriteViewModel implements IIllustSwiperProvider {
       this.trendNovels.push(...newData);
       this.hasLoadedTrendNovels = true;
       this.lastFilterIndex = this.filterIndex;
-    } catch (e) { this.lastLoadFailed = true; logger.error(`[loadTrendNovelData] Failed: ${e.message}`); }
+    } catch (e) {
+      this.lastLoadFailed = true;
+      this.loadFailed = true;
+      this.loadError = e instanceof Error ? e.message : JSON.stringify(e);
+      logger.error(`[loadTrendNovelData] Failed: ${e.message}`);
+    }
   }
 
   async loadCollectionNovelData(isLoadMore: boolean = false) {
@@ -345,13 +365,18 @@ class FavoriteViewModel implements IIllustSwiperProvider {
       this.collectionNovels = isLoadMore ? [...this.collectionNovels, ...newData] : newData;
       this.hasLoadedCollectionNovels = true;
       this.lastFilterIndex = this.filterIndex;
-    } catch (e) { this.lastLoadFailed = true; logger.error(`[loadCollectionNovelData] Failed: ${e.message}`); }
+    } catch (e) {
+      this.lastLoadFailed = true;
+      this.loadFailed = true;
+      this.loadError = e instanceof Error ? e.message : JSON.stringify(e);
+      logger.error(`[loadCollectionNovelData] Failed: ${e.message}`);
+    }
   }
 
   // --- 交互逻辑 ---
   /** 批量取消收藏后刷新收藏列表（按当前模式重载收藏 Tab 数据源） */
   async reloadAfterUnfavorite(): Promise<void> {
-    if (appSettings.novel_mode) {
+    if (appSettings.app_mode === AppMode.NOVEL) {
       if (this.mainTabIndex !== 1) return
       this.hasLoadedCollectionNovels = false
       await this.loadCollectionNovelData()
@@ -372,7 +397,7 @@ class FavoriteViewModel implements IIllustSwiperProvider {
     if (this.filterIndex === index) return;
     this.filterIndex = index;
 
-    if (appSettings.novel_mode) {
+    if (appSettings.app_mode === AppMode.NOVEL) {
       if (this.mainTabIndex === 0) {
         this.trendNovels = []; this.hasLoadedTrendNovels = false; this.loadTrendNovelData();
       } else if (this.mainTabIndex === 1) {
@@ -415,7 +440,7 @@ class FavoriteViewModel implements IIllustSwiperProvider {
     if (this.isLoadingMore || !this.hasMore) return;
     this.isLoadingMore = true;
     try {
-      if (appSettings.novel_mode) {
+      if (appSettings.app_mode === AppMode.NOVEL) {
         if (this.mainTabIndex === 0) await this.loadTrendNovelData(true);
         else if (this.mainTabIndex === 1) await this.loadCollectionNovelData(true);
       } else {

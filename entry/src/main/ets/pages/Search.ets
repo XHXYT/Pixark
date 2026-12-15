@@ -7,7 +7,7 @@ import { searchVM } from "../viewmodel/SearchViewModel";
 import { curves } from "@kit.ArkUI";
 import { DetailPageParams } from "../common/entity/DetailEntity";
 import SearchHistoryInfo from "../common/entity/SearchHistoryInfo";
-import { appSettings } from "../common/entity/SettingsModel";
+import { appSettings, AppMode } from "../common/entity/SettingsModel";
 import { FanboxFeaturedTag } from "../services/fanbox/FanboxModels";
 
 
@@ -49,7 +49,7 @@ export struct SearchContent {
           .fontWeight(FontWeight.Bold)
           .padding({ left: PixState.PageMarginValue, right: PixState.PageMarginValue })
         Stack({ alignContent: Alignment.End }) {
-          Search({ value: searchVM.keyword!!, placeholder: appSettings.fanbox_mode ? $r('app.string.fanbox_search_placeholder') : (appSettings.novel_mode ? $r('app.string.search_placeholder_novel') : $r('app.string.search_placeholder_1')) })
+          Search({ value: searchVM.keyword!!, placeholder: appSettings.app_mode === AppMode.FANBOX ? $r('app.string.fanbox_search_placeholder') : (appSettings.app_mode === AppMode.NOVEL ? $r('app.string.search_placeholder_novel') : $r('app.string.search_placeholder_1')) })
             .defaultFocus(false)
             .focusOnTouch(false)
             .width('100%')
@@ -133,7 +133,7 @@ export struct SearchContent {
                                 // 设置搜索关键词
                                 searchVM.keyword = item.keyword;
                                 // 根据当前模式决定搜索类型
-                                searchVM.searchType = appSettings.novel_mode ? 'novel' : 'illust';
+                                searchVM.searchType = appSettings.app_mode === AppMode.NOVEL ? 'novel' : 'illust';
                                 // 执行搜索
                                 searchVM.doSearch(true);
                                 // 使用动画跳转到搜索结果页面
@@ -163,7 +163,39 @@ export struct SearchContent {
               Text($r('app.string.recommend_tag'))
                 .fontSize(18)
                 .fontWeight(FontWeight.Bold)
-              if (appSettings.fanbox_mode) {
+              if ((appSettings.app_mode === AppMode.FANBOX ? searchVM.fanboxTrendingTags.length === 0 : searchVM.trendingTags.length === 0) && searchVM.trendingLoading) {
+                // 推荐标签加载中：加载指示（重试/首载同款）
+                Column() {
+                  LoadingProgress()
+                    .width(28)
+                    .height(28)
+                    .color($r('sys.color.font_secondary'))
+                }
+                .width('100%')
+                .padding({ top: 40, bottom: 40 })
+                .justifyContent(FlexAlign.Center)
+                .alignItems(HorizontalAlign.Center)
+              } else if ((appSettings.app_mode === AppMode.FANBOX ? searchVM.fanboxTrendingTags.length === 0 : searchVM.trendingTags.length === 0) && searchVM.trendingLoadFailed) {
+                // 推荐标签加载失败：紧凑错误块 + 重试（搜索框与历史保留）
+                Column({ space: 10 }) {
+                  SymbolGlyph($r('sys.symbol.wifi_slash'))
+                    .fontSize(40)
+                    .fontColor([$r('sys.color.font_tertiary')])
+                  Text($r('app.string.loading_failed'))
+                    .fontSize(14)
+                    .fontColor($r('sys.color.font_secondary'))
+                  Button($r('app.string.retry'))
+                    .controlSize(ControlSize.SMALL)
+                    .buttonStyle(ButtonStyleMode.NORMAL)
+                    .onClick(() => {
+                      searchVM.retryTrendingLoad()
+                    })
+                }
+                .width('100%')
+                .padding({ top: 40, bottom: 40 })
+                .justifyContent(FlexAlign.Center)
+                .alignItems(HorizontalAlign.Center)
+              } else if (appSettings.app_mode === AppMode.FANBOX) {
                 // FANBOX 模式：tag.getFeatured 合并的精选标签（封面格子，兜底词纯文字）
                 Grid() {
                   ForEach(searchVM.fanboxTrendingTags, (item: FanboxFeaturedTag) => {
@@ -275,7 +307,7 @@ export struct SearchContent {
                             // 设置搜索关键词为标签名（优先使用翻译名）
                             searchVM.keyword = item.translated_name || item.tag;
                             // 点击标签时，切到当前模式对应的搜索类型
-                            searchVM.searchType = appSettings.novel_mode ? 'novel' : 'illust';
+                            searchVM.searchType = appSettings.app_mode === AppMode.NOVEL ? 'novel' : 'illust';
                             // 执行搜索
                             searchVM.doSearch(true);
                             // 使用动画跳转到搜索结果页面

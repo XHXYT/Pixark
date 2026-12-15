@@ -1,11 +1,12 @@
 import { PixState, _PixState } from "../entryability/AppState"
 import { rankVM } from "../viewmodel/RankViewModel"
-import { appSettings } from "../common/entity/SettingsModel"
+import { appSettings, AppMode } from "../common/entity/SettingsModel"
 import { WaterFlowView } from "../components/WaterFlowView"
 import { RankTab } from "../common/entity/RankModel"
 import { NovelListView } from "../components/NovelListView"
 import { PixivNovel } from "../services/PixivTypes"
 import { SkeletonPlaceholder } from "../components/SkeletonPlaceholder"
+import { ErrorStateView } from "../components/ErrorStateView"
 
 
 @ComponentV2
@@ -49,9 +50,19 @@ export struct Rank {
       if (rankVM.isEmptyConfig) {
         this.EmptyState()
       } else if (rankVM.isLoading
-        && (appSettings.novel_mode ? rankVM.rankNovels.length === 0 : rankVM.rankList.length === 0)) {
+        && (appSettings.app_mode === AppMode.NOVEL ? rankVM.rankNovels.length === 0 : rankVM.rankList.length === 0)) {
         // 首载/切 Tab/切日期时的骨架屏（加载更多不打断列表，不显示）
         this.RankSkeleton()
+      } else if (!rankVM.isLoading && rankVM.loadFailed
+        && (appSettings.app_mode === AppMode.NOVEL ? rankVM.rankNovels.length === 0 : rankVM.rankList.length === 0)) {
+        // 加载失败且无内容：错误态 + 重试
+        ErrorStateView({
+          message: $r('app.string.loading_failed'),
+          detail: rankVM.loadError,
+          onRetry: () => {
+            rankVM.fetchRanking()
+          }
+        })
       } else {
         this.RankList()
       }
@@ -164,7 +175,7 @@ export struct Rank {
 
   // 排行榜列表
   @Builder RankList() {
-    if (appSettings.novel_mode) {
+    if (appSettings.app_mode === AppMode.NOVEL) {
       NovelListView({
         contentEndOffset: 52,
         novelList: rankVM.rankNovels,

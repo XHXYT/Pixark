@@ -27,6 +27,7 @@ import { muteFilter, MuteReason } from "../services/MuteFilter";
 import { bookTagStore } from "../services/BookTagStore";
 import { mangaVM } from "../viewmodel/MangaViewModel";
 import { toastUtil } from "../common/utils/ToastUtils";
+import { ContinuationUtil } from "../common/utils/ContinuationUtil";
 
 const logger = createLogger('IllustDetail')
 
@@ -71,6 +72,14 @@ struct IllustDetail {
       onNaviDisAppear: () => {
         homeViewModel.restoreIllustVisibility();
         SnapShotUtils.clear();
+      },
+      onNaviShown: () => {
+        // 应用接续：页面（重新）显示时刷新登记并声明可接续（如从用户页返回）
+        this.registerContinuation(true);
+      },
+      onNaviHidden: () => {
+        // 应用接续：页面隐藏（被覆盖/返回）撤销可接续声明
+        ContinuationUtil.leaveContinuable();
       },
       showMenu: this.showMenu,
       buttons: this.detailButtons(),
@@ -214,6 +223,18 @@ struct IllustDetail {
 
     this.initialId = params.id;
     this.swiperProvider = params.swiperProvider;
+    // 同步 Swiper 起始索引（onChange 仅在用户滑动后触发，初始布局不回发），
+    // 保证接续登记取到当前插画而非列表首张
+    if (this.swiperProvider && params.id > 0) {
+      const idx = this.swiperProvider.illustIds.indexOf(params.id);
+      if (idx >= 0) {
+        this.currentSwiperIndex = idx;
+      }
+    }
+    // 应用接续：登记当前插画详情为可接续页面
+    if (params.id > 0) {
+      ContinuationUtil.updateCurrent(ContinuationUtil.buildIllustPayload(params.id));
+    }
 
     const fromId = params.fromId as string;
     const pageId = ctx.navDestinationId;
@@ -261,6 +282,8 @@ struct IllustDetail {
           // logger.debug(`[Swiper Log] >>> 滑动变化! 当前Index: ${index}, 列表总数:${total}, 当前ID: ${this.swiperProvider?.illustIds[index]}`);
           this.currentSwiperIndex = index;
           this.tryLoadMore(index);
+          // 应用接续：Swiper 滑动后同步登记当前插画
+          this.registerContinuation();
         })
         .width('100%')
         .height('100%')
@@ -296,6 +319,26 @@ struct IllustDetail {
     }
     .width('100%')
     .height('100%')
+  }
+
+  // 应用接续：登记当前浏览的插画（Swiper 模式取当前页对应的 ID）；
+  // shown 为 true 时同时声明任务可接续（详情页显示），否则仅原地更新（Swiper 滑动）
+  private registerContinuation(shown: boolean = false): void {
+    let id = this.initialId;
+    const provider = this.swiperProvider;
+    // 仅 Swiper 浏览模式按当前索引取 ID；单页模式登记 initialId
+    if (provider && appSettings.swiper_browsing
+      && this.currentSwiperIndex >= 0 && this.currentSwiperIndex < provider.illustIds.length) {
+      id = provider.illustIds[this.currentSwiperIndex];
+    }
+    if (shown || id > 0) {
+      const payload = ContinuationUtil.buildIllustPayload(id);
+      if (shown) {
+        ContinuationUtil.enterContinuable(payload);
+      } else {
+        ContinuationUtil.updateCurrent(payload);
+      }
+    }
   }
 
   // 触底预加载逻辑
