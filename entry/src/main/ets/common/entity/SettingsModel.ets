@@ -151,8 +151,8 @@ export class AppSettings {
   @Trace mute_enabled: boolean = true
   /** 应用接续总开关（关闭后本机不作为接续源/目标，对端接续图标隐藏） */
   @Trace app_continuation: boolean = true
-  /** 账号数据跨设备同步开关（同账号组网设备间同步 Pixiv 登录状态，默认关闭） */
-  @Trace account_sync: boolean = false
+  /** 账号数据跨设备同步开关（同账号组网设备间同步 Pixiv 登录状态，默认开启） */
+  @Trace account_sync: boolean = true
 
   // 网络连接（对齐上游 PixEz：ech / compat / standard，默认标准模式）
   @Trace network_mode_auth: string = 'standard'
@@ -449,7 +449,7 @@ export class AppSettings {
       this.image_search_source = 'saucenao'
       this.mute_enabled = true
       this.app_continuation = true
-      this.account_sync = false
+      this.account_sync = true
       this.network_mode_auth = 'standard';
       this.network_mode_api = 'standard';
       this.picture_source = DEFAULT_IMAGE_HOST;
