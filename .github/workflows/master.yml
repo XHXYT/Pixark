@@ -19,18 +19,18 @@ jobs:
     steps:
       # 1. 拉代码
       - name: Checkout code
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       # 2. 安装 Node.js 18
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: "18"
 
       # 3. 缓存鸿蒙命令行工具
       - name: Cache Command Line Tools
         id: cache-tools
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ./command-line-tools
           key: ${{ runner.os }}-harmony-tools-6.1.0.816
@@ -68,7 +68,7 @@ jobs:
 
       # 8. 上传构建产物
       - name: Upload Build Artifacts
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: harmony-app-debug
           path: |
@@ -89,7 +89,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       # 确定要发布的 tag
       - name: Determine release tag
@@ -127,7 +127,7 @@ jobs:
 
       # 下载构建产物
       - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: harmony-app-debug
           path: build-artifacts
@@ -147,7 +147,7 @@ jobs:
 
       # 创建 GitHub Release
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.release_info.outputs.tag }}
           name: ${{ steps.release_info.outputs.version }}
