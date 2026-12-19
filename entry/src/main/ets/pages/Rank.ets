@@ -52,12 +52,10 @@ export struct Rank {
       // 内容区域
       if (rankVM.isEmptyConfig) {
         this.EmptyState()
-      } else if (rankVM.isLoading
-        && (appSettings.app_mode === AppMode.NOVEL ? rankVM.rankNovels.length === 0 : rankVM.rankList.length === 0)) {
+      } else if (rankVM.canShowSkeleton) {
         // 首载/切 Tab/切日期时的骨架屏（加载更多不打断列表，不显示）
         this.RankSkeleton()
-      } else if (!rankVM.isLoading && rankVM.loadFailed
-        && (appSettings.app_mode === AppMode.NOVEL ? rankVM.rankNovels.length === 0 : rankVM.rankList.length === 0)) {
+      } else if (rankVM.canShowError) {
         // 加载失败且无内容：错误态 + 重试
         ErrorStateView({
           message: $r('app.string.loading_failed'),

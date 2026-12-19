@@ -23,7 +23,7 @@ export struct UserItem {
   }
 
   // 同时监听 user：节点复用（Repeat）换绑时 user 引用必变，而 isFollow 值可能相同不触发，
-  // 仅监听 isFollow 会把上一用户的关注态串到新用户
+  // 仅监听 isFollow 会把上一用户的关注态串到新用户。不能改用 @Once：复用换绑需重新同步。
   @Monitor('user', 'isFollow')
   onFollowParamChange(): void {
     this.followState = this.isFollow

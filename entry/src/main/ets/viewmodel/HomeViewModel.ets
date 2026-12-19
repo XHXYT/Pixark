@@ -88,6 +88,24 @@ class HomeViewModel implements IIllustSwiperProvider {
 
   get isLoading(): boolean { return this.isLoadingMore; }
 
+  /** 主内容是否为空（按当前模式判定；页面错误/骨架组合条件共用） */
+  get isMainContentEmpty(): boolean {
+    if (appSettings.app_mode === AppMode.FANBOX) {
+      return this.fanboxPosts.length === 0;
+    }
+    return this.recommendedIllusts.length === 0 && this.recommendedNovels.length === 0;
+  }
+
+  /** 首屏骨架屏条件（集中判定，避免多布尔组合散落在页面） */
+  get canShowSkeleton(): boolean {
+    return this.isInitialLoading;
+  }
+
+  /** 错误态条件：加载失败且主内容为空 */
+  get canShowError(): boolean {
+    return this.loadError !== '' && this.isMainContentEmpty;
+  }
+
   async loadMore(): Promise<void> { await this.loadMoreRecommended(); }
 
   hideCard(id: number) { this.hiddenIllustId = id; }

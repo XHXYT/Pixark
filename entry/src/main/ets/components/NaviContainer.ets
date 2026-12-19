@@ -12,6 +12,13 @@ export class SheetRouteParam {
   background: ResourceColor = $r('sys.color.background_primary')
 }
 
+/**
+ * 页面路由壳。
+ *
+ * 【单一参数通道约定】route_map.json 的 buildFunction 只做壳（零参数），页面参数
+ * 一律在 onReady(ctx) 中从 ctx.pathInfo.param 读取后交给 @Param / ViewModel；
+ * 不要在 builder 上再开第二套参数通道（两套并存时极易出现"传了但页面没读对"）。
+ */
 @ComponentV2
 export struct NaviContainer {
 

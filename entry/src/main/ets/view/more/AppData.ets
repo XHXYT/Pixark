@@ -146,7 +146,6 @@ struct AppData {
         ],
         onChange: (value) => {
           appSettings.image_cache_limit_mb = value as string
-          appSettings.save()
           imageCache.enforceLimitNow()
         }
       }),

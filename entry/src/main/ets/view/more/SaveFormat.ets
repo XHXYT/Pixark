@@ -69,7 +69,6 @@ struct SaveFormat {
       action: () => {
         // 保存格式到持久化
         appSettings.file_name = this.tempFormat.trim() || FunctionConstants.DEFAULT_SAVE_FORMAT;
-        appSettings.save();
         toastUtil.showToast({ message: $r('app.string.success_save') });
       }
     });

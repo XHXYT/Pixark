@@ -262,8 +262,34 @@ export class AppSettings {
     this.save();
   }
 
-  @Monitor('swiper_browsing', 'fanbox_home_shuffle', 'fanbox_auto_export', 'show_thumbnail', 'rank_modes', 'novel_rank_modes', 'app_mode', 'show_illust_title', 'image_cache_limit_mb', 'use_saucenao_webview', 'image_search_source', 'mute_enabled')
-  public async save(): Promise<void> {
+  /** 保存防抖定时器（文本框逐字符输入时合并写盘） */
+  private saveTimer: number = -1
+
+  /**
+   * 全字段变更自动保存（新增字段必须同步加入本列表，测试会校验覆盖完整性）。
+   * 视图禁止"改字段后再手动 save()"；由本监控统一触发，save() 内部防抖 300ms。
+   */
+  @Monitor('max_download_count', 'image_preview_quality', 'image_detail_quality', 'image_view_quality',
+    'rank_modes', 'novel_rank_modes', 'file_name', 'share_text', 'show_ai_sign', 'show_illust_title',
+    'show_tag_translation', 'show_H', 'private_collecting', 'follow_after_collecting',
+    'download_after_collecting', 'collecting_when_download', 'novel_export_format', 'novel_auto_export',
+    'swiper_browsing', 'fanbox_home_shuffle', 'fanbox_auto_export', 'show_thumbnail', 'app_mode',
+    'use_saucenao_webview', 'image_search_source', 'mute_enabled', 'app_continuation', 'account_sync',
+    'network_mode_auth', 'network_mode_api', 'picture_source', 'custom_hosts', 'speed_test_pool',
+    'proxy_type', 'proxy_host', 'proxy_port', 'image_cache_limit_mb')
+  public save(): void {
+    // 防抖合并高频变更（文本框逐字符输入），避免每次 flush 写放大与并发覆盖
+    if (this.saveTimer !== -1) {
+      clearTimeout(this.saveTimer)
+    }
+    this.saveTimer = setTimeout((): void => {
+      this.saveTimer = -1
+      this.persist()
+    }, 300)
+  }
+
+  /** 立即落盘（仅 save 防抖到期后调用） */
+  private async persist(): Promise<void> {
     try {
       const data: Record<string, Object> = {
         "max_download_count": this.max_download_count,

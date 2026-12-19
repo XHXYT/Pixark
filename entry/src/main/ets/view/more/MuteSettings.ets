@@ -42,7 +42,6 @@ struct MuteSettings {
     value: appSettings.mute_enabled,
     onChange: (value) => {
       appSettings.mute_enabled = value as boolean
-      appSettings.save()
     }
   })
 

@@ -61,7 +61,7 @@ export struct Home {
   }
 
   build() {
-    if (homeViewModel.isInitialLoading) {
+    if (homeViewModel.canShowSkeleton) {
       this.HomeSkeleton()
     } else {
       this.HomeContent()
@@ -84,7 +84,7 @@ export struct Home {
   @Builder
   HomeContent() {
     // 加载失败且无内容可展示：显示错误态（信息 + 重试），避免整页只有两个空标题
-    if (homeViewModel.loadError !== '' && this.isMainContentEmpty()) {
+    if (homeViewModel.canShowError) {
       this.HomeError()
     } else {
       Refresh({ refreshing: homeViewModel.isRefreshing }) {
@@ -439,12 +439,6 @@ export struct Home {
   }
 
   /** 加载失败判断：主内容区是否为空（决定是否显示错误态） */
-  private isMainContentEmpty(): boolean {
-    if (appSettings.app_mode === AppMode.FANBOX) {
-      return homeViewModel.fanboxPosts.length === 0;
-    }
-    return homeViewModel.recommendedIllusts.length === 0 && homeViewModel.recommendedNovels.length === 0;
-  }
 
   /**
    * 外层 List 触底分发的统一入口。

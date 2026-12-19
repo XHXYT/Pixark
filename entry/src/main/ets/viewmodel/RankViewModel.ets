@@ -61,6 +61,21 @@ export class RankViewModel implements IIllustSwiperProvider {
     return appSettings.app_mode === AppMode.NOVEL ? appSettings.novel_rank_modes.length === 0 : appSettings.rank_modes.length === 0;
   }
 
+  /** 当前模式榜单是否为空（页面骨架/错误组合条件共用） */
+  get currentListEmpty(): boolean {
+    return appSettings.app_mode === AppMode.NOVEL ? this.rankNovels.length === 0 : this.rankList.length === 0;
+  }
+
+  /** 骨架屏条件：加载中且无内容（翻页加载不打断列表） */
+  get canShowSkeleton(): boolean {
+    return this.isLoading && this.currentListEmpty;
+  }
+
+  /** 错误态条件：非加载中、失败且无内容 */
+  get canShowError(): boolean {
+    return !this.isLoading && this.loadFailed && this.currentListEmpty;
+  }
+
   /** 按当前模式取榜单项显示名 */
   rankLabel(key: string): string {
     return appSettings.app_mode === AppMode.NOVEL

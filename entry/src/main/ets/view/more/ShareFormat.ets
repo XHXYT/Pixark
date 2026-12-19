@@ -64,7 +64,6 @@ struct ShareFormat {
       action: () => {
         // 保存格式到持久化
         appSettings.share_text = this.tempFormat.trim() || FunctionConstants.DEFAULT_SHARE_FORMAT;
-        appSettings.save();
         toastUtil.showToast({ message: $r('app.string.success_save') });
       }
     });

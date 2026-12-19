@@ -1,4 +1,4 @@
-﻿import { CustomItemInfo, ItemActionType,
+import { CustomItemInfo, ItemActionType,
   ItemGroupData,
   makeItemGroups,
   MenuOption } from "../../common/entity/CusItemInfo"
@@ -128,7 +128,6 @@ struct NetworkSettings {
     }
     // 任何模式切换都重置 ECH 链路状态：切走清残留失败统计，切回解除冷却，语义都是「链路重新开始」
     resetEchStatus()
-    appSettings.save()
     appSettings.syncNetworkState()
     // 防抖广播全量重载：Home/Favorite/Rank/Search 按新模式自动重新加载
     if (this.reloadDebounceId !== -1) {
@@ -152,7 +151,6 @@ struct NetworkSettings {
   private onPictureSourceChange(value: string): void {
     appSettings.picture_source = value
     this.customSourceItem.value = value === DEFAULT_IMAGE_HOST || value === 'i.pixiv.cat' ? '' : value
-    appSettings.save()
     appSettings.syncNetworkState()
   }
 
@@ -165,35 +163,30 @@ struct NetworkSettings {
     }
     appSettings.picture_source = host.length > 0 ? host : DEFAULT_IMAGE_HOST
     this.customSourceItem.value = host
-    appSettings.save()
     appSettings.syncNetworkState()
   }
 
   /** 代理类型切换（http / socks5） */
   private onProxyTypeChange(value: string): void {
     appSettings.proxy_type = value
-    appSettings.save()
     appSettings.syncNetworkState()
   }
 
   /** 代理服务器地址输入（域名或 IP） */
   private onProxyHostInput(value: string): void {
     appSettings.proxy_host = value.trim()
-    appSettings.save()
     appSettings.syncNetworkState()
   }
 
   /** 代理端口输入（1-65535，非法值不生效，代理回退系统网络） */
   private onProxyPortInput(value: string): void {
     appSettings.proxy_port = value.trim()
-    appSettings.save()
     appSettings.syncNetworkState()
   }
 
   /** 自定义 hosts 输入（格式 host=ip，多条用 ; 分隔） */
   private onCustomHostsInput(value: string): void {
     appSettings.custom_hosts = value
-    appSettings.save()
     appSettings.syncNetworkState()
   }
 
@@ -302,7 +295,6 @@ struct NetworkSettings {
         const applied = ordered.slice(0, SPEED_POOL_APPLY_SIZE)
         pixivHosts.setSpeedPool(applied)
         appSettings.speed_test_pool = applied.join(',')
-        appSettings.save()
         this.ipPoolItem.value = this.ipPoolText()
         summary = `已按吞吐应用 Top ${applied.length}`
         logger.info(`[SpeedTest] applied pool: ${appSettings.speed_test_pool}`)

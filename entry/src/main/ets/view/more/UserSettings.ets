@@ -126,7 +126,6 @@ export struct UserSettings {
         value: appSettings.app_continuation,
         onChange: (value) => {
           appSettings.app_continuation = value as boolean
-          appSettings.save()
           ContinuationUtil.refreshContinueState()
         }
       }),
@@ -139,7 +138,6 @@ export struct UserSettings {
         value: appSettings.account_sync,
         onChange: (value) => {
           appSettings.account_sync = value as boolean
-          appSettings.save()
           if (appSettings.account_sync) {
             accountSync.onEnabled()
           }
@@ -156,7 +154,6 @@ export struct UserSettings {
         menuOptions: FunctionConstants.IMAGE_QUALITY_MENU,
         onChange: (value) => {
           appSettings.image_preview_quality = value as string
-          appSettings.save()
         }
       }),
       new CustomItemInfo({
@@ -168,7 +165,6 @@ export struct UserSettings {
         menuOptions: FunctionConstants.IMAGE_QUALITY_MENU,
         onChange: (value) => {
           appSettings.image_detail_quality = value as string
-          appSettings.save()
         }
       }),
       new CustomItemInfo({
@@ -180,7 +176,6 @@ export struct UserSettings {
         menuOptions: FunctionConstants.IMAGE_QUALITY_MENU,
         onChange: (value) => {
           appSettings.image_view_quality = value as string
-          appSettings.save()
         }
       }),
       new CustomItemInfo({
@@ -213,7 +208,6 @@ export struct UserSettings {
             toastUtil.showToast({ message: '可以瑟瑟' })
           };
           appSettings.show_H = !value as boolean
-          appSettings.save()
         }
       }),
       new CustomItemInfo({
@@ -235,7 +229,6 @@ export struct UserSettings {
         value: appSettings.fanbox_home_shuffle,
         onChange: (value) => {
           appSettings.fanbox_home_shuffle = value as boolean
-          appSettings.save()
         }
       }),
       new CustomItemInfo({
@@ -246,7 +239,6 @@ export struct UserSettings {
         value: appSettings.show_ai_sign,
         onChange: (value) => {
           appSettings.show_ai_sign = value as boolean
-          appSettings.save()
         }
       }),
       new CustomItemInfo({
@@ -257,7 +249,6 @@ export struct UserSettings {
         value: appSettings.show_illust_title,
         onChange: (value) => {
           appSettings.show_illust_title = value as boolean
-          appSettings.save()
         }
       }),
       new CustomItemInfo({
@@ -268,7 +259,6 @@ export struct UserSettings {
         value: appSettings.show_tag_translation,
         onChange: (value) => {
           appSettings.show_tag_translation = value as boolean
-          appSettings.save()
         }
       }),
       new CustomItemInfo({
@@ -280,7 +270,6 @@ export struct UserSettings {
         value: appSettings.use_saucenao_webview,
         onChange: (value) => {
           appSettings.use_saucenao_webview = value as boolean
-          appSettings.save()
         }
       }),
       // 个人偏好
@@ -298,7 +287,6 @@ export struct UserSettings {
         ],
         onChange: (value) => {
           appSettings.max_download_count = value.toString()
-          appSettings.save()
         }
       }),
       new CustomItemInfo({
@@ -328,7 +316,6 @@ export struct UserSettings {
         value: appSettings.follow_after_collecting,
         onChange: (value) => {
           appSettings.follow_after_collecting = value as boolean
-          appSettings.save()
         }
       }),
       new CustomItemInfo({
@@ -339,7 +326,6 @@ export struct UserSettings {
         value: appSettings.private_collecting,
         onChange: (value) => {
           appSettings.private_collecting = value as boolean
-          appSettings.save()
         }
       }),
       new CustomItemInfo({
@@ -350,7 +336,6 @@ export struct UserSettings {
         value: appSettings.download_after_collecting,
         onChange: (value) => {
           appSettings.download_after_collecting = value as boolean
-          appSettings.save()
         }
       }),
       new CustomItemInfo({
@@ -361,7 +346,6 @@ export struct UserSettings {
         value: appSettings.collecting_when_download,
         onChange: (value) => {
           appSettings.collecting_when_download = value as boolean
-          appSettings.save()
         }
       }),
       new CustomItemInfo({
@@ -378,7 +362,6 @@ export struct UserSettings {
         ],
         onChange: (value) => {
           appSettings.novel_export_format = value as string
-          appSettings.save()
         }
       }),
       new CustomItemInfo({
@@ -390,7 +373,6 @@ export struct UserSettings {
         value: appSettings.novel_auto_export,
         onChange: (value) => {
           appSettings.novel_auto_export = value as boolean
-          appSettings.save()
         }
       }),
       new CustomItemInfo({
@@ -402,7 +384,6 @@ export struct UserSettings {
         value: appSettings.fanbox_auto_export,
         onChange: (value) => {
           appSettings.fanbox_auto_export = value as boolean
-          appSettings.save()
         }
       }),
     ]
