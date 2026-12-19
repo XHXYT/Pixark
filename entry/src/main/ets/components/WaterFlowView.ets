@@ -205,7 +205,8 @@ struct CardFavoriteButton {
     const target: boolean = !this.isFav
     // 复用换绑守卫：请求期间节点被复用成别的插画时，结果不回写新对象/UI
     const startedIllust = this.illust
-    // 乐观更新 UI 与数据对象（保证跳转详情页时状态一致）
+    // 乐观更新 UI 与数据对象（保证跳转详情页时状态一致）；
+    // 约束：列表项无详情页交互状态对象，嵌套字段与本地镜像必须成对更新（失败回滚同理）
     this.isFav = target
     startedIllust.is_bookmarked = target
     try {

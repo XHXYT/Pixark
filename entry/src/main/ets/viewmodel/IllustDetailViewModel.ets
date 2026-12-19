@@ -14,6 +14,7 @@ import { appSettings } from '../common/entity/SettingsModel';
 import { ImageUtils } from '../common/utils/ImageUtils';
 import { historyVM } from './HistoryViewModel';
 import { muteFilter } from '../services/MuteFilter';
+import { IllustInteraction } from '../common/entity/InteractionState';
 
 
 const logger = createLogger('IllustDetailViewModel')
@@ -31,10 +32,14 @@ export class IllustDetailViewModel implements IIllustSwiperProvider {
   @Trace isLoadingMoreRelated: boolean = false;
   // 插画详情加载状态
   @Trace isDetailLoading: boolean = false;
-  // 收藏状态
-  @Trace isBookmarked: boolean = false
-  // 关注状态
-  @Trace isFollow: boolean = false
+  /** 收藏/关注交互状态（本地可观观测层，嵌套模型修改统一经它同步） */
+  @Trace interaction: IllustInteraction = new IllustInteraction()
+  get isBookmarked(): boolean {
+    return this.interaction.isBookmarked
+  }
+  get isFollow(): boolean {
+    return this.interaction.isFollow
+  }
 
   // 当前浏览的大图索引（瀑布流列表索引）
   @Trace currentIndex: number = 0;
@@ -100,10 +105,8 @@ export class IllustDetailViewModel implements IIllustSwiperProvider {
         return
       }
       this.detailData = data;
-      // 同步本地关注状态，确保按钮显示正确
-      if (this.detailData && this.detailData.user) {
-        this.isFollow = this.detailData.user.is_followed;
-      }
+      // 同步本地关注/收藏状态（服务端最新值 → 本机交互镜像）
+      this.interaction.syncFrom(this.detailData);
       // 数据加载成功后，自动记录历史（按作品类型区分：插画/漫画；ugoira 归入插画）
       if (this.detailData) {
         historyVM.addIllustHistory(
@@ -234,10 +237,7 @@ export class IllustDetailViewModel implements IIllustSwiperProvider {
         this.detailData = null; // 确保清空旧数据
       }
       // 同步初始关注&收藏状态
-      if (this.detailData && this.detailData.user) {
-        this.isFollow = this.detailData.user.is_followed;
-        this.isBookmarked = this.detailData.is_bookmarked
-      }
+      this.interaction.syncFrom(this.detailData);
       // 处理动画
       // 如果有 fromId，说明是从卡片点击进来的，做转场动画
       // 否则（纯ID跳转），直接设置最终状态（无动画直接显示）
@@ -257,18 +257,16 @@ export class IllustDetailViewModel implements IIllustSwiperProvider {
 
   // 关注/取消关注 (本地状态同步)
   async followOrCancel(result: boolean, err?: string) {
-    this.isFollow = result;
-    if (this.detailData)
-    this.detailData.user.is_followed = result;
+    this.interaction.setFollow(this.detailData, result);
   }
 
   // 收藏/取消收藏
   async bookmarkOrCancel(isBookmark?: boolean) {
     if (!this.detailData) return;
     // 确定目标状态：传了参数就以参数为准，没传就取反当前状态
-    const targetBookmark = isBookmark ?? !this.detailData.is_bookmarked;
+    const targetBookmark = isBookmark ?? !this.interaction.isBookmarked;
     // 防抖优化：如果目标状态和当前状态一致，说明无需操作，直接返回
-    if (targetBookmark === this.detailData.is_bookmarked) return;
+    if (targetBookmark === this.interaction.isBookmarked) return;
     if (targetBookmark) {
       // 快捷收藏：跟随「默认私密收藏」设置
       await this.bookmarkWithDetail(appSettings.private_collecting ? 'private' : 'public', []);
@@ -279,21 +277,18 @@ export class IllustDetailViewModel implements IIllustSwiperProvider {
 
   /** 带公开/私密与收藏标签的收藏（收藏弹层确认后调用） */
   async bookmarkWithDetail(restrict: 'public' | 'private', tags: string[]) {
-    if (!this.detailData || this.detailData.is_bookmarked) return;
+    if (!this.detailData || this.interaction.isBookmarked) return;
     const illust_id = this.detailData.id;
     try {
       // === 执行收藏 ===
       await pixiv.addBookmark(illust_id, restrict, tags);
-      this.detailData.is_bookmarked = true;
-      // 本地状态赋值
-      this.isBookmarked = true
+      this.interaction.setBookmarked(this.detailData, true);
       toastUtil.showToast({ message: $r('app.string.bookmarked', this.detailData.title) })
       // 收藏后关注画师（跟随收藏的公/私属性）
-      if (appSettings.follow_after_collecting && !this.detailData.user.is_followed) {
+      if (appSettings.follow_after_collecting && !this.interaction.isFollow) {
         try {
           await pixiv.followUser(this.detailData.user.id, restrict);
-          this.detailData.user.is_followed = true;
-          this.isFollow = true;
+          this.interaction.setFollow(this.detailData, true);
         } catch (followErr) {
           logger.error(`自动关注失败: ${JSON.stringify(followErr)}`);
         }
@@ -310,14 +305,12 @@ export class IllustDetailViewModel implements IIllustSwiperProvider {
 
   /** 取消收藏 */
   async unbookmark() {
-    if (!this.detailData || !this.detailData.is_bookmarked) return;
+    if (!this.detailData || !this.interaction.isBookmarked) return;
     const illust_id = this.detailData.id;
     try {
       // === 执行取消收藏 ===
       await pixiv.deleteBookmark(illust_id);
-      this.detailData.is_bookmarked = false;
-      // 本地状态赋值
-      this.isBookmarked = false
+      this.interaction.setBookmarked(this.detailData, false);
       toastUtil.showToast({ message: $r('app.string.not_bookmarked', this.detailData.title) })
     } catch (e) {
       logger.error(`!!! 取消收藏失败: ${JSON.stringify(e)}`);

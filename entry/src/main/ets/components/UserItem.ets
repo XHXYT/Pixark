@@ -67,6 +67,7 @@ export struct UserItem {
             }
             try {
               await pixiv.unfollowUser(startedUser.id)
+              // 嵌套字段（列表缓存一致性）与本地镜像成对更新；换绑后不回写 UI
               startedUser.is_followed = false
               if (this.user === startedUser) {
                 this.followState = false

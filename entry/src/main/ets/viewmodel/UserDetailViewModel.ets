@@ -6,6 +6,7 @@ import { toastUtil } from '../common/utils/ToastUtils';
 import { pixiv } from '../services/PixivService';
 import { DetailPageParams, IIllustSwiperProvider } from '../common/entity/DetailEntity';
 import { muteFilter } from '../services/MuteFilter';
+import { UserFollowInteraction } from '../common/entity/InteractionState';
 
 const logger = createLogger('UserDetailViewModel')
 
@@ -16,7 +17,11 @@ export class UserDetailViewModel implements IIllustSwiperProvider {
   @Trace preUserData: PixivUser | null = null;
   // 完整的用户详情
   @Trace userData: UserDetailResponse | null = null;
-  @Trace isFollow: boolean = false;
+  /** 关注交互状态（本地可观观测层，嵌套模型修改统一经它同步） */
+  @Trace followInteraction: UserFollowInteraction = new UserFollowInteraction()
+  get isFollow(): boolean {
+    return this.followInteraction.isFollow
+  }
   @Trace isDetailLoading: boolean = false;
   // 统一的加载更多防抖状态
   @Trace isLoadingMore: boolean = false;
@@ -101,7 +106,7 @@ export class UserDetailViewModel implements IIllustSwiperProvider {
     // 初始化预加载数据
     if (params.user) {
       this.preUserData = params.user;
-      this.isFollow = params.user.is_followed;
+      this.followInteraction.syncFrom(params.user);
       logger.debug(`[onReady] PreUserData applied. Name: ${params.user.name}, IsFollow: ${params.user.is_followed}`);
     }
     // 加载用户详细资料
@@ -125,7 +130,7 @@ export class UserDetailViewModel implements IIllustSwiperProvider {
       const data = await pixiv.getUserDetail(userId);
       this.userData = data;
       // 更新关注状态
-      this.isFollow = data.user?.is_followed ?? false;
+      this.followInteraction.syncFrom(data.user ?? null);
       const userName = data.user?.name || '未知用户';
       const followCount = data.profile?.total_follow_users ?? 0;
       const hasBackground = !!data.profile?.background_image_url;
@@ -286,12 +291,10 @@ export class UserDetailViewModel implements IIllustSwiperProvider {
     try {
       if (this.isFollow) {
         await pixiv.unfollowUser(userId);
-        this.isFollow = false;
-        if (this.userData.user) this.userData.user.is_followed = false;
+        this.followInteraction.setFollow(this.userData.user, false);
       } else {
         await pixiv.followUser(userId, 'public');
-        this.isFollow = true;
-        if (this.userData.user) this.userData.user.is_followed = true;
+        this.followInteraction.setFollow(this.userData.user, true);
       }
       logger.debug(`[followOrCancel] Success. Action: ${action}`);
     } catch (e) {

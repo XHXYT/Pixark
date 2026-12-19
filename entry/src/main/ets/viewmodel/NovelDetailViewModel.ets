@@ -16,6 +16,7 @@ import { _PixState } from '../entryability/AppState';
 import { toastUtil } from '../common/utils/ToastUtils';
 import { EpubBook, EpubChapter, EpubFragments, EpubImage, buildEpubBytes, escapeXml, guessImageExt, imageMimeOfExt } from '../services/EpubWriter';
 import { PdfBlock, PdfBookData } from '../services/PdfWriter';
+import { NovelInteraction } from '../common/entity/InteractionState';
 
 /** PDF 插图可嵌入格式（addImageObject 仅支持 JPEG/PNG，gif/webp 上游过滤降级占位） */
 const PDF_IMAGE_EXTS: string[] = ['jpg', 'png'];
@@ -71,7 +72,11 @@ class JsonFragment {
 export class NovelDetailViewModel {
   @Trace novelInfo: PixivNovel | null = null;
   @Trace isLoading: boolean = true;
-  @Trace isBookmarked: boolean = false;
+  /** 收藏交互状态（本地可观观测层，嵌套模型修改统一经它同步） */
+  @Trace interaction: NovelInteraction = new NovelInteraction()
+  get isBookmarked(): boolean {
+    return this.interaction.isBookmarked
+  }
   @Trace isBookmarkLoading: boolean = false;
 
   @Trace novelHtmlString: string = '';
@@ -269,7 +274,7 @@ export class NovelDetailViewModel {
     try {
       const info = await pixiv.getNovelDetail(this.novelId);
       this.novelInfo = info;
-      this.isBookmarked = info.is_bookmarked;
+      this.interaction.syncFrom(info);
       historyVM.addNovelHistory(info);
       this.saveDetailCache();
     } catch (e) {
@@ -487,7 +492,7 @@ export class NovelDetailViewModel {
       }
       if (!raw.trim()) return;
       this.novelInfo = JSON.parse(raw) as PixivNovel;
-      this.isBookmarked = this.novelInfo.is_bookmarked ?? false;
+      this.interaction.syncFrom(this.novelInfo);
       logger.info(`loaded novel detail from cache: ${this.novelId}`);
     } catch (e) {
       logger.warn(`load novel detail cache failed: ${e}`);
@@ -1049,7 +1054,7 @@ export class NovelDetailViewModel {
     this.isBookmarkLoading = true;
     try {
       await pixiv.addNovelBookmark(this.novelId, restrict, tags);
-      this.isBookmarked = true;
+      this.interaction.setBookmarked(this.novelInfo, true);
     } catch (e) {
       logger.error(e);
     } finally {
@@ -1063,7 +1068,7 @@ export class NovelDetailViewModel {
     this.isBookmarkLoading = true;
     try {
       await pixiv.deleteNovelBookmark(this.novelId);
-      this.isBookmarked = false;
+      this.interaction.setBookmarked(this.novelInfo, false);
     } catch (e) {
       logger.error(e);
     } finally {
