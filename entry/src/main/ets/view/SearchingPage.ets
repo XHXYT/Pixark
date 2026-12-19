@@ -64,10 +64,15 @@ export default struct SearchingPage {
     scrollForward: NestedScrollMode.PARENT_FIRST,
     scrollBackward: NestedScrollMode.SELF_FIRST
   }
+  /** 进入页面时的关键词快照：Search 回填该词触发的 onChange 不算用户输入，不弹建议层 */
+  private mountKeyword: string = ''
 
   aboutToAppear(): void {
     // 与 VM 搜索类型同步（从搜索首页点历史/标签进入时 searchType 已就位）
     this.searchTypeSelectedIndex = searchVM.searchType === 'user' ? 1 : 0;
+    // 清除残留建议浮层，避免盖住已触发的结果区
+    this.mountKeyword = searchVM.keyword
+    searchVM.showSuggestions = false
   }
 
   /** Date -> YYYY-MM-DD */
@@ -179,7 +184,9 @@ export default struct SearchingPage {
         Search({ value: searchVM.keyword!!, placeholder: $r('app.string.search_placeholder_2') })
           .transition(TransitionEffect.opacity(0.99))
           .geometryTransition('SEARCH_ID')
-          .defaultFocus(true).height(40)
+          // 带关键词进入（历史/标签入口）不抢焦点直接展示结果；空词进入才弹键盘
+          .defaultFocus(searchVM.keyword.length === 0)
+          .height(40)
           .focusOnTouch(true)
           .onSubmit(() => {
             searchVM.handleSearchInput(searchVM.keyword, searchVM.searchType, true)
@@ -187,6 +194,10 @@ export default struct SearchingPage {
           .layoutWeight(1)
           .id('SEARCH_ID')
           .onChange((value) => {
+            // 回填关键词触发的 onChange（非用户输入）不更新建议，避免浮层盖住结果
+            if (value === this.mountKeyword) {
+              return
+            }
             searchVM.updateSuggestions(value)
           })
         // 高级过滤入口（仅作品搜索显示；FANBOX 创作者搜索无过滤）

@@ -9,6 +9,7 @@
     { "name": "rank", "value": "ランキング" },
     { "name": "favorite", "value": "いいね" },
     { "name": "search", "value": "検索" },
+    { "name": "confirm_search_tag", "value": "このタグを検索しますか？" },
     { "name": "more", "value": "その他" },
     { "name": "recommend_not_tips", "value": "読み込めるおすすめはこれ以上ありません" },
     { "name": "search_not_tips", "value": "これ以上の検索結果はありません" },

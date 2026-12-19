@@ -37,6 +37,10 @@
       "value": "搜索"
     },
     {
+      "name": "confirm_search_tag",
+      "value": "是否搜索该标签？"
+    },
+    {
       "name": "more",
       "value": "更多"
     },

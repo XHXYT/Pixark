@@ -617,6 +617,10 @@ struct FanboxPostDetailPageComponent {
                 .margin({ right: 6, bottom: 6 })
                 .borderRadius(10)
                 .backgroundColor($r('sys.color.comp_background_tertiary'))
+                // 点击标签：跳转该标签的投稿列表页
+                .onClick(() => {
+                  PixState.pushPage('fanbox_tagged', tag, true)
+                })
             }, (tag: string) => tag)
           }
           .width('100%')

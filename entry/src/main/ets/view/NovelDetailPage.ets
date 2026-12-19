@@ -1,4 +1,5 @@
-import { LengthMetrics, display, window } from '@kit.ArkUI';
+import { LengthMetrics, display, window, CustomContentDialog } from '@kit.ArkUI';
+import { ButtonOptions } from '@ohos.arkui.advanced.Dialog';
 import { NovelDetailViewModel } from '../viewmodel/NovelDetailViewModel';
 import { PixivImageComponent } from '../components/PixivImage';
 import { PixivImageViewer } from '../components/ImageViewer';
@@ -23,6 +24,8 @@ import { FqChapterLayout, FqReaderLayoutMetrics, FqReaderPageData } from '../rea
 import { FqMeasureFn, FqPaginationEngine, fqPageIndexForPosition } from '../reader/FqPagination';
 import { FqPageCanvas } from '../reader/FqPageCanvas';
 import { NovelEmojiText } from '../reader/NovelEmojiText';
+import { searchVM } from '../viewmodel/SearchViewModel';
+import { SearchingPageParams } from './SearchingPage';
 import { FqReaderFlip } from '../reader/FqReaderFlip';
 import { FqFlipTurnController } from '../reader/FqFlipTurn';
 import { ReadingFooter } from '../reader/ReadingFooter';
@@ -58,6 +61,9 @@ struct NovelDetail {
   @Local showCoverViewer: boolean = false;
   @Local captionExpanded: boolean = false;
   @Local captionTruncated: boolean = false;
+  /** 点击标签搜索：待确认的标签 + 确认弹窗控制器 */
+  @Local pendingSearchTag: PixivTag | null = null
+  @Local tagSearchDialogController: CustomDialogController | undefined
 
   private pageStack: NavPathStack = new NavPathStack();
   private novelId: number = 0;
@@ -600,8 +606,72 @@ struct NovelDetail {
         .borderRadius(4)
         .backgroundColor(ColorUtils.getColorWithAlphaString(PixState.currentThemeColor, 15))
         .constraintSize({ maxWidth: '100%' })
+        // 点击标签：确认后跳转搜索页搜索该标签
+        .onClick(() => {
+          this.confirmSearchTag(tag)
+        })
       }, (tag: PixivTag) => `${tag.name}_${tag.translated_name ?? ''}`)
     }.width('100%')
+  }
+
+  /** 点击标签：先弹窗确认是否前往搜索页搜索该标签 */
+  private confirmSearchTag(tag: PixivTag): void {
+    this.pendingSearchTag = tag
+    const buttons: ButtonOptions[] = [
+      {
+        value: $r('app.string.cancel'),
+        buttonStyle: ButtonStyleMode.TEXTUAL,
+        action: () => {
+          this.tagSearchDialogController?.close()
+        }
+      },
+      {
+        value: $r('app.string.search'),
+        buttonStyle: ButtonStyleMode.EMPHASIZED,
+        action: () => {
+          this.tagSearchDialogController?.close()
+          this.searchTag(tag)
+        }
+      }
+    ]
+    this.tagSearchDialogController = new CustomDialogController({
+      builder: CustomContentDialog({
+        primaryTitle: $r('app.string.tips'),
+        secondaryTitle: $r('app.string.confirm_search_tag'),
+        contentBuilder: (): void => {
+          this.TagSearchDialogContent()
+        },
+        buttons: buttons,
+        contentAreaPadding: { top: 15, bottom: 15, left: 24, right: 24 },
+        themeColorMode: UISettings.color_mode + 1
+      }),
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      cornerRadius: 32
+    })
+    this.tagSearchDialogController.open()
+  }
+
+  /** 标签搜索确认弹窗内容 */
+  @Builder
+  TagSearchDialogContent() {
+    Text(`#${this.pendingSearchTag?.name ?? ''}`)
+      .fontSize(16)
+      .fontColor($r('sys.color.font_primary'))
+      .maxLines(2)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .width('100%')
+      .textAlign(TextAlign.Center)
+  }
+
+  /** 前往搜索页搜索该标签（小说搜索 + 记录搜索历史） */
+  private searchTag(tag: PixivTag): void {
+    searchVM.keyword = tag.name
+    searchVM.searchType = 'novel'
+    searchVM.recordSearchKeyword(tag.name)
+    searchVM.doSearch(true)
+    const params: SearchingPageParams = { mainStack: true }
+    PixState.pushPage('searching_page', params, true)
   }
   // 简介
   @Builder

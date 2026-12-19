@@ -6,7 +6,8 @@ import { IllustDetailViewModel } from "../viewmodel/IllustDetailViewModel";
 import { downloaderVM } from "../viewmodel/DownloadsViewModel";
 import { SnapShotUtils } from "../common/utils/SnapShotUtils";
 import { PixivIllust, PixivImage, PixivTag } from "../services/PixivTypes";
-import { LengthMetrics, SymbolGlyphModifier } from "@kit.ArkUI";
+import { LengthMetrics, SymbolGlyphModifier, CustomContentDialog } from "@kit.ArkUI";
+import { ButtonOptions } from "@ohos.arkui.advanced.Dialog";
 import { pasteboard } from "@kit.BasicServicesKit";
 import { homeViewModel } from "../viewmodel/HomeViewModel";
 import { DetailPageParams, IIllustSwiperProvider } from "../common/entity/DetailEntity";
@@ -14,7 +15,7 @@ import { UserItem } from "../components/UserItem";
 import { PixivImageViewer } from "../components/ImageViewer";
 import { NaviContainer } from "../components/NaviContainer";
 import { FrostedTopBar, frostedBarHeight } from "../components/FrostedTopBar";
-import { appSettings } from "../common/entity/SettingsModel";
+import { appSettings, AppMode, UISettings } from "../common/entity/SettingsModel";
 import { hdsEffect } from "@kit.UIDesignKit";
 import { ColorUtils } from "../common/utils/ColorUtils";
 import { LongTakeAnimationProperties } from "../common/utils/customtransition/LongTakeAnimationProperties";
@@ -27,6 +28,8 @@ import { muteFilter, MuteReason } from "../services/MuteFilter";
 import { bookTagStore } from "../services/BookTagStore";
 import { mangaVM } from "../viewmodel/MangaViewModel";
 import { toastUtil } from "../common/utils/ToastUtils";
+import { searchVM } from "../viewmodel/SearchViewModel";
+import { SearchingPageParams } from "./SearchingPage";
 import { ContinuationUtil } from "../common/utils/ContinuationUtil";
 
 const logger = createLogger('IllustDetail')
@@ -375,6 +378,9 @@ struct IllustDetailContent {
   @Local showTagDetail: boolean = false
   /** 当前选中标签是否已收藏 */
   @Local tagBookmarked: boolean = false
+  /** 点击标签搜索：待确认的标签 + 确认弹窗控制器 */
+  @Local pendingSearchTag: PixivTag | null = null
+  @Local tagSearchDialogController: CustomDialogController | undefined
   /** 收藏弹层（公/私 + 标签选择） */
   @Local showBookmarkSheet: boolean = false
 
@@ -564,6 +570,66 @@ struct IllustDetailContent {
       // 当前页保持可见（本次浏览内不再检查屏蔽）
       this.tempViewMuted = true
     })
+  }
+
+  /** 点击标签：先弹窗确认是否前往搜索页搜索该标签 */
+  private confirmSearchTag(tag: PixivTag): void {
+    this.pendingSearchTag = tag
+    const buttons: ButtonOptions[] = [
+      {
+        value: $r('app.string.cancel'),
+        buttonStyle: ButtonStyleMode.TEXTUAL,
+        action: () => {
+          this.tagSearchDialogController?.close()
+        }
+      },
+      {
+        value: $r('app.string.search'),
+        buttonStyle: ButtonStyleMode.EMPHASIZED,
+        action: () => {
+          this.tagSearchDialogController?.close()
+          this.searchTag(tag)
+        }
+      }
+    ]
+    this.tagSearchDialogController = new CustomDialogController({
+      builder: CustomContentDialog({
+        primaryTitle: $r('app.string.tips'),
+        secondaryTitle: $r('app.string.confirm_search_tag'),
+        contentBuilder: (): void => {
+          this.TagSearchDialogContent()
+        },
+        buttons: buttons,
+        contentAreaPadding: { top: 15, bottom: 15, left: 24, right: 24 },
+        themeColorMode: UISettings.color_mode + 1
+      }),
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      cornerRadius: 32
+    })
+    this.tagSearchDialogController.open()
+  }
+
+  /** 标签搜索确认弹窗内容 */
+  @Builder
+  TagSearchDialogContent() {
+    Text(`#${this.pendingSearchTag?.name ?? ''}`)
+      .fontSize(16)
+      .fontColor($r('sys.color.font_primary'))
+      .maxLines(2)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .width('100%')
+      .textAlign(TextAlign.Center)
+  }
+
+  /** 前往搜索页搜索该标签 */
+  private searchTag(tag: PixivTag): void {
+    searchVM.keyword = tag.name
+    searchVM.searchType = appSettings.app_mode === AppMode.NOVEL ? 'novel' : 'illust'
+    searchVM.recordSearchKeyword(tag.name)
+    searchVM.doSearch(true)
+    const params: SearchingPageParams = { mainStack: true }
+    PixState.pushPage('searching_page', params, true)
   }
 
   /** 标签详情半模态（完整标签名 + 翻译 + 收藏/屏蔽/复制操作） */
@@ -808,6 +874,10 @@ struct IllustDetailContent {
           .backgroundColor(ColorUtils.getColorWithAlphaString(PixState.currentThemeColor, 15))
           .borderRadius(4)
           .constraintSize({ maxWidth: '100%' })
+          // 点击标签：确认后跳转搜索页搜索该标签
+          .onClick(() => {
+            this.confirmSearchTag(tag)
+          })
           // 长按标签：弹出详情半模态
           .gesture(
             LongPressGesture()

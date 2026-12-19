@@ -143,6 +143,7 @@ struct BookTagPage {
   private searchTag(tag: BookTagInfo): void {
     searchVM.keyword = tag.name
     searchVM.searchType = appSettings.app_mode === AppMode.NOVEL ? 'novel' : 'illust'
+    searchVM.recordSearchKeyword(tag.name)
     searchVM.doSearch(true)
     bookTagStore.touch(tag.name, appSettings.app_mode === AppMode.NOVEL ? 'novel' : 'illust')
     const params: SearchingPageParams = { mainStack: true };

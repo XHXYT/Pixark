@@ -508,6 +508,24 @@ class SearchViewModel implements IIllustSwiperProvider {
   }
 
   /**
+   * 记录外部入口（搜索历史 / 推荐标签 / 详情页标签）发起的搜索关键词到历史库，
+   * 不触发数字 ID 跳转语义（与 handleSearchInput 区分，标签名哪怕是纯数字也按搜索处理）
+   */
+  recordSearchKeyword(keyword: string): void {
+    const text = keyword.trim();
+    if (!text) return;
+    try {
+      const mode = this.historyMode();
+      this.getDB().saveOrUpdate(text, mode).then(async () => {
+        const values = await this.getDB().queryByMode(mode);
+        this.searchHistory = values;
+      });
+    } catch (e) {
+      logger.error('[记录搜索历史失败] ', e);
+    }
+  }
+
+  /**
    * 从搜索建议点击或搜索框提交时调用
    * 先判断是否为纯数字 ID，若是则跳转详情；否则执行关键词搜索
    */

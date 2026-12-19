@@ -134,7 +134,8 @@ export struct SearchContent {
                                 searchVM.keyword = item.keyword;
                                 // 根据当前模式决定搜索类型
                                 searchVM.searchType = appSettings.app_mode === AppMode.NOVEL ? 'novel' : 'illust';
-                                // 执行搜索
+                                // 记录搜索历史并执行搜索
+                                searchVM.recordSearchKeyword(item.keyword);
                                 searchVM.doSearch(true);
                                 // 使用动画跳转到搜索结果页面
                                 toastUtil.animateTo({
@@ -308,7 +309,8 @@ export struct SearchContent {
                             searchVM.keyword = item.translated_name || item.tag;
                             // 点击标签时，切到当前模式对应的搜索类型
                             searchVM.searchType = appSettings.app_mode === AppMode.NOVEL ? 'novel' : 'illust';
-                            // 执行搜索
+                            // 记录搜索历史并执行搜索
+                            searchVM.recordSearchKeyword(searchVM.keyword);
                             searchVM.doSearch(true);
                             // 使用动画跳转到搜索结果页面
                             toastUtil.animateTo({

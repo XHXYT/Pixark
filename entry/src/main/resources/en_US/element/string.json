@@ -9,6 +9,7 @@
     { "name": "rank", "value": "Rankings" },
     { "name": "favorite", "value": "Likes" },
     { "name": "search", "value": "Search" },
+    { "name": "confirm_search_tag", "value": "Search for this tag?" },
     { "name": "more", "value": "More" },
     { "name": "recommend_not_tips", "value": "No more recommendations to load" },
     { "name": "search_not_tips", "value": "No more search results" },
