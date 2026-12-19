@@ -52,7 +52,7 @@ Pixark 旨在为鸿蒙用户提供原生流畅的插画、小说浏览体验。�
 ## 🛠 技术栈
 - **开发语言**：ArkTS / TypeScript
 - **运行环境**：API 20+
-- **网络请求**：@ohos/axios
+- **网络请求**：RCP（@kit.RemoteCommunicationKit），内置原生 ECH 直连链路
 - **本地存储**：Preferences / KV Store
 - **构建工具**：DevEco Studio(6.0.0.878)
 ## 📸 应用截图

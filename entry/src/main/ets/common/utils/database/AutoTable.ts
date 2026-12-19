@@ -97,7 +97,6 @@ export default abstract class AutoTable<T> extends AbsTable<T> {
   protected async init(db: rdb.RdbStore): Promise<void> {
     try {
       // 先尝试创建表（如果表不存在则创建）
-      await db.executeSql(this.getCreateTableSql());
       const createSql = this.getCreateTableSql();
       logger.info(`[DB_INIT] 准备建表 SQL: ${createSql}`);
       await db.executeSql(createSql);

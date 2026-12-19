@@ -171,16 +171,23 @@ export default abstract class AbsTable<T> implements ITable {
    * @param item
    */
   async update(item: T, predicates?: rdb.RdbPredicates): Promise<number> {
-    let bucket = {}
+    let bucket: ValuesBucket = {}
     this.bindToValuesBucket(bucket, item)
     logger.debug('update bucket=' + JSON.stringify(bucket))
-    bucket[this.getColumnId()] = undefined
+    // 显式剔除主键列（主键不可更新，不依赖 SDK 对 undefined 主键字段的忽略行为）
+    const idKey = this.getColumnId()
+    const updateBucket: ValuesBucket = {}
+    Object.keys(bucket).forEach((key: string): void => {
+      if (key !== idKey) {
+        updateBucket[key] = bucket[key]
+      }
+    })
     let db = await this.futureDb
     if (!predicates) {
       predicates = this.getPredicates().equalTo(this.getColumnId(), this.getEntityId(item))
     }
     try {
-      return await db.update(bucket, predicates)
+      return await db.update(updateBucket, predicates)
     } catch (e) {
       logger.error(`update failed: ${JSON.stringify(e)}`)
       throw e

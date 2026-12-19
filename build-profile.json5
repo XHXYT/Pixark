@@ -1,9 +1,10 @@
 {
   "app": {
+    // 签名配置不入库：请使用 DevEco Studio 的「自动生成签名」在本地生成，
+    // 生成的 signingConfigs 仅保留在本机，切勿提交（含证书路径与口令）。
     "products": [
       {
         "name": "default",
-        "signingConfig": "default",
         "targetSdkVersion": "6.1.0(23)",
         "compatibleSdkVersion": "6.1.0(23)",
         "runtimeOS": "HarmonyOS",
@@ -22,8 +23,7 @@
       {
         "name": "release"
       }
-    ],
-
+    ]
   },
   "modules": [
     {
