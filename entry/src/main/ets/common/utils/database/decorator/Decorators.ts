@@ -1,6 +1,9 @@
 
 import ColumnInfo from '../ColumnInfo';
 import 'reflect-metadata';
+import { createLogger } from '../../Logger';
+
+const logger = createLogger('Decorators');
 
 export function Table(v: {db: string, name: string}): ClassDecorator {
     return (target) => {
@@ -24,7 +27,7 @@ export function Column(options: Omit<ColumnInfo, 'propertyKey'>) {
         const columns = Reflect.getMetadata('columns', target.constructor) || [];
         columns.push(columnInfo);
         Reflect.defineMetadata('columns', columns, target.constructor);
-        console.debug(`Column decorator: ${propertyKey} stored on ${target.constructor.name}`);
+        logger.debug(`Column decorator: ${propertyKey} stored on ${target.constructor.name}`);
     };
 }
 

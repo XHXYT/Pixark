@@ -7,6 +7,9 @@ import { NovelListView } from "../components/NovelListView"
 import { PixivNovel } from "../services/PixivTypes"
 import { SkeletonPlaceholder } from "../components/SkeletonPlaceholder"
 import { ErrorStateView } from "../components/ErrorStateView"
+import { createLogger } from '../common/utils/Logger';
+
+const logger = createLogger('Rank');
 
 
 @ComponentV2
@@ -129,10 +132,10 @@ export struct Rank {
             }
           },
           onWillAppear: () => {
-            console.info("DatePickerDialog:onWillAppear()");
+            logger.info("DatePickerDialog:onWillAppear()");
           },
           onWillDisappear: () => {
-            console.info("DatePickerDialog:onWillDisappear()");
+            logger.info("DatePickerDialog:onWillDisappear()");
           }
         })
       })
@@ -254,11 +257,11 @@ export struct Rank {
       .editMode(true) // 开启编辑模式
       .supportAnimation(true) // 支持拖拽动画
       .onItemDragStart((event: ItemDragInfo, itemIndex: number) => { // 拖拽开始
-        console.debug(`[RankUI] onItemDragStart: index=${itemIndex}`);
+        logger.debug(`[RankUI] onItemDragStart: index=${itemIndex}`);
         return this.DragItemBuilder(rankVM.editingModes[itemIndex]); // 返回拖拽跟手样式
       })
       .onItemDrop((event: ItemDragInfo, itemIndex: number, insertIndex: number, isSuccess: boolean) => { // 拖拽释放
-        console.debug(`[RankUI] onItemDrop: itemIndex=${itemIndex}, insertIndex=${insertIndex}, isSuccess=${isSuccess}`);
+        logger.debug(`[RankUI] onItemDrop: itemIndex=${itemIndex}, insertIndex=${insertIndex}, isSuccess=${isSuccess}`);
         if (!isSuccess || insertIndex < 0 || insertIndex >= rankVM.editingModes.length) {
           return;
         }

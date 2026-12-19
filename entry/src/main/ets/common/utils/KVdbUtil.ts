@@ -1,6 +1,9 @@
 import { distributedKVStore } from '@kit.ArkData';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { Context } from '@kit.AbilityKit';
+import { createLogger } from './Logger';
+
+const logger = createLogger('KVdbUtil');
 
 
 class KVdbUtil {
@@ -27,11 +30,11 @@ class KVdbUtil {
     };
     try {
       this.kvManager = distributedKVStore.createKVManager(kvManagerConfig);
-      console.info('Succeeded in creating KVManager.');
+      logger.info('Succeeded in creating KVManager.');
       await this.getKVStore()
     } catch (e) {
       const error = e as BusinessError;
-      console.error(`Failed to create KVManager. Code:${error.code},message:${error.message}`);
+      logger.error(`Failed to create KVManager. Code:${error.code},message:${error.message}`);
       throw error;
     }
   }
@@ -63,11 +66,11 @@ class KVdbUtil {
         finalOptions,
         (err, store: distributedKVStore.SingleKVStore) => {
           if (err) {
-            console.error(`Failed to get KVStore: Code:${err.code},message:${err.message}`);
+            logger.error(`Failed to get KVStore: Code:${err.code},message:${err.message}`);
             reject(err);
             return;
           }
-          console.info('Succeeded in getting KVStore.');
+          logger.info('Succeeded in getting KVStore.');
           this.kvStore = store;
           resolve(store);
         }
@@ -88,11 +91,11 @@ class KVdbUtil {
     return new Promise((resolve, reject) => {
       this.kvStore!.put(key, value, (err) => {
         if (err !== undefined) {
-          console.error(`Failed to put data. Code:${err.code},message:${err.message}`);
+          logger.error(`Failed to put data. Code:${err.code},message:${err.message}`);
           reject(err);
           return;
         }
-        console.info(`KVdbUtil #putData Succeeded in putting ${key} data.`);
+        logger.info(`KVdbUtil #putData Succeeded in putting ${key} data.`);
         resolve();
       });
     });
@@ -116,9 +119,9 @@ class KVdbUtil {
 
     try {
       await Promise.all(promises);
-      console.info(`Succeeded in putting ${keys.length} entries with the same value.`);
+      logger.info(`Succeeded in putting ${keys.length} entries with the same value.`);
     } catch (error) {
-      console.error(`Failed to put multiple entries. Error: ${error}`);
+      logger.error(`Failed to put multiple entries. Error: ${error}`);
       throw error;
     }
   }
@@ -145,12 +148,12 @@ class KVdbUtil {
           }
         });
       });
-      console.info(`KVStore.get Succeeded in getting ${key}. Value: ${value}`);
+      logger.info(`KVStore.get Succeeded in getting ${key}. Value: ${value}`);
       return value as T;
     } catch (error) {
       // 发生任何错误（包括键不存在）时，打印日志并返回默认值
       const err = error as BusinessError;
-      console.error(`KVStore.get Failed to get key '${key}'. Code: ${err.code}, Message: ${err.message}`);
+      logger.error(`KVStore.get Failed to get key '${key}'. Code: ${err.code}, Message: ${err.message}`);
       return defValue as T;
     }
   }
@@ -169,11 +172,11 @@ class KVdbUtil {
       // 传入空字符串 '' 作为前缀，获取所有数据
       this.kvStore.getEntries('', (err, entries) => {
         if (err) {
-          console.error(`KVStore.getAllEntries Failed to get all entries. Code: ${err.code},message:${err.message}`);
+          logger.error(`KVStore.getAllEntries Failed to get all entries. Code: ${err.code},message:${err.message}`);
           reject(err);
           return;
         }
-        console.info(`KVStore.getAllEntries Succeeded in getting all ${entries.length} entries.`);
+        logger.info(`KVStore.getAllEntries Succeeded in getting all ${entries.length} entries.`);
         resolve(entries);
       });
     });
@@ -191,11 +194,11 @@ class KVdbUtil {
     return new Promise((resolve, reject) => {
       this.kvStore!.delete(key, (err) => {
         if (err !== undefined) {
-          console.error(`Failed to delete data. Code:${err.code},message:${err.message}`);
+          logger.error(`Failed to delete data. Code:${err.code},message:${err.message}`);
           reject(err);
           return;
         }
-        console.info('Succeeded in deleting data.');
+        logger.info('Succeeded in deleting data.');
         resolve();
       });
     });
@@ -211,18 +214,18 @@ class KVdbUtil {
     }
 
     if (keys.length === 0) {
-      console.info('No keys to delete, skipping.');
+      logger.info('No keys to delete, skipping.');
       return;
     }
 
     return new Promise((resolve, reject) => {
       this.kvStore!.deleteBatch(keys, (err) => {
         if (err) {
-          console.error(`Failed to delete batch data. Code:${err.code},message:${err.message}`);
+          logger.error(`Failed to delete batch data. Code:${err.code},message:${err.message}`);
           reject(err);
           return;
         }
-        console.info(`Succeeded in deleting ${keys.length} keys in a batch.`);
+        logger.info(`Succeeded in deleting ${keys.length} keys in a batch.`);
         resolve();
       });
     });
@@ -249,7 +252,7 @@ class KVdbUtil {
     }
 
     await Promise.all(promises);
-    console.info(`Succeeded in storing object: ${objectName}`);
+    logger.info(`Succeeded in storing object: ${objectName}`);
   }
 
   /**
@@ -264,11 +267,11 @@ class KVdbUtil {
     return new Promise((resolve, reject) => {
       this.kvStore!.putBatch(entries, (err) => {
         if (err) {
-          console.error(`Failed to put batch data. Code:${err.code},message:${err.message}`);
+          logger.error(`Failed to put batch data. Code:${err.code},message:${err.message}`);
           reject(err);
           return;
         }
-        console.info(`Succeeded in putting ${entries.length} entries in a batch.`);
+        logger.info(`Succeeded in putting ${entries.length} entries in a batch.`);
         resolve();
       });
     });
@@ -287,7 +290,7 @@ class KVdbUtil {
       // 获取所有以 objectName_ 开头的键
       this.kvStore!.getEntries(`${objectName}_`, (err, entries) => {
         if (err) {
-          console.error(`KVStore.getObject Failed to get object entries. Code:${err.code},message:${err.message}`);
+          logger.error(`KVStore.getObject Failed to get object entries. Code:${err.code},message:${err.message}`);
           reject(err);
           return;
         }
@@ -298,7 +301,7 @@ class KVdbUtil {
           const originalKey = entry.key.replace(`${objectName}_`, '');
           obj[originalKey] = entry.value;
         });
-        console.info(`KVStore.getObject Succeeded in getting object: ${objectName}`);
+        logger.info(`KVStore.getObject Succeeded in getting object: ${objectName}`);
         resolve(obj);
       });
     });
@@ -324,7 +327,7 @@ class KVdbUtil {
     }
 
     await Promise.all(promises);
-    console.info(`Succeeded in updating object: ${objectName}`);
+    logger.info(`Succeeded in updating object: ${objectName}`);
   }
 
   /**
@@ -347,7 +350,7 @@ class KVdbUtil {
         await this.deleteObject(objectName);
       } catch (error) {
         // 如果对象不存在，忽略删除错误
-        console.warn(`KVStore.saveObject Object ${objectName} not found for replacement, proceeding to save.`);
+        logger.warn(`KVStore.saveObject Object ${objectName} not found for replacement, proceeding to save.`);
       }
     }
     // 保存新数据
@@ -359,7 +362,7 @@ class KVdbUtil {
       }
     }
     await Promise.all(promises);
-    console.info(`KVStore.saveObject Succeeded in saving object: ${objectName} with replace: ${options?.replace}`);
+    logger.info(`KVStore.saveObject Succeeded in saving object: ${objectName} with replace: ${options?.replace}`);
   }
 
   /**
@@ -374,7 +377,7 @@ class KVdbUtil {
       // 先获取所有相关键
       this.kvStore!.getEntries(`${objectName}_`, (err, entries) => {
         if (err) {
-          console.error(`KVStore.deleteObject Failed to get object entries for deletion. Code:${err.code},message:${err.message}`);
+          logger.error(`KVStore.deleteObject Failed to get object entries for deletion. Code:${err.code},message:${err.message}`);
           reject(err);
           return;
         }
@@ -392,7 +395,7 @@ class KVdbUtil {
         );
         Promise.all(deletePromises)
           .then(() => {
-            console.info(`KVStore.deleteObject Succeeded in deleting object: ${objectName}`);
+            logger.info(`KVStore.deleteObject Succeeded in deleting object: ${objectName}`);
             resolve();
           })
           .catch(reject);
@@ -413,11 +416,11 @@ class KVdbUtil {
     return new Promise((resolve, reject) => {
       this.kvStore!.getEntries(prefix, (err, entries) => {
         if (err) {
-          console.error(`Failed to get entries by prefix. Code: ${err.code},message:${err.message}`);
+          logger.error(`Failed to get entries by prefix. Code: ${err.code},message:${err.message}`);
           reject(err);
           return;
         }
-        console.info(`Succeeded in getting ${entries.length} entries with prefix: ${prefix}`);
+        logger.info(`Succeeded in getting ${entries.length} entries with prefix: ${prefix}`);
         resolve(entries);
       });
     });
@@ -436,7 +439,7 @@ class KVdbUtil {
     return new Promise((resolve, reject) => {
       this.kvStore!.getEntries('', (err, entries) => {
         if (err) {
-          console.error(`Failed to get all entries for value search. Code: ${err.code},message:${err.message}`);
+          logger.error(`Failed to get all entries for value search. Code: ${err.code},message:${err.message}`);
           reject(err);
           return;
         }
@@ -448,7 +451,7 @@ class KVdbUtil {
           }
         });
 
-        console.info(`Found ${matchingKeys.length} keys with value: ${value}`);
+        logger.info(`Found ${matchingKeys.length} keys with value: ${value}`);
         resolve(matchingKeys);
       });
     });
@@ -467,7 +470,7 @@ class KVdbUtil {
     return new Promise((resolve, reject) => {
       this.kvStore!.getEntries('', (err, entries) => {
         if (err) {
-          console.error(`Failed to get all entries for value search. Code: ${err.code},message:${err.message}`);
+          logger.error(`Failed to get all entries for value search. Code: ${err.code},message:${err.message}`);
           reject(err);
           return;
         }
@@ -479,7 +482,7 @@ class KVdbUtil {
           }
         });
 
-        console.info(`Found ${matchingEntries.length} entries with value: ${value}`);
+        logger.info(`Found ${matchingEntries.length} entries with value: ${value}`);
         resolve(matchingEntries);
       });
     });
@@ -499,10 +502,10 @@ class KVdbUtil {
       const entries = await this.getEntriesByPrefix(prefix);
       const deletePromises = entries.map(entry => this.deleteData(entry.key));
       await Promise.all(deletePromises);
-      console.info(`Successfully deleted ${entries.length} entries with prefix: ${prefix}`);
+      logger.info(`Successfully deleted ${entries.length} entries with prefix: ${prefix}`);
       return entries.length;
     } catch (error) {
-      console.error(`Failed to delete entries by prefix. Error: ${error}`);
+      logger.error(`Failed to delete entries by prefix. Error: ${error}`);
       throw error;
     }
   }
@@ -521,10 +524,10 @@ class KVdbUtil {
       const entries = await this.getEntriesByValue(value);
       const deletePromises = entries.map(entry => this.deleteData(entry.key));
       await Promise.all(deletePromises);
-      console.info(`Successfully deleted ${entries.length} entries with value: ${value}`);
+      logger.info(`Successfully deleted ${entries.length} entries with value: ${value}`);
       return entries.length;
     } catch (error) {
-      console.error(`Failed to delete entries by value. Error: ${error}`);
+      logger.error(`Failed to delete entries by value. Error: ${error}`);
       throw error;
     }
   }
@@ -567,10 +570,10 @@ class KVdbUtil {
     }
     try {
       this.kvStore!.on('dataChange', type, callback);
-      console.info(`Succeeded in subscribing to data changes (type=${type}).`);
+      logger.info(`Succeeded in subscribing to data changes (type=${type}).`);
     } catch (e) {
       const error = e as BusinessError;
-      console.error(`Failed to subscribe to data changes. Code:${error.code},message:${error.message}`);
+      logger.error(`Failed to subscribe to data changes. Code:${error.code},message:${error.message}`);
       throw error;
     }
   }
@@ -590,10 +593,10 @@ class KVdbUtil {
     }
     try {
       this.kvStore!.sync(deviceIds, mode, delayMs);
-      console.info(`KVdbUtil #sync triggered (mode=${mode}, devices=${deviceIds.length}).`);
+      logger.info(`KVdbUtil #sync triggered (mode=${mode}, devices=${deviceIds.length}).`);
     } catch (e) {
       const error = e as BusinessError;
-      console.error(`Failed to sync. Code:${error.code},message:${error.message}`);
+      logger.error(`Failed to sync. Code:${error.code},message:${error.message}`);
       throw error;
     }
   }
@@ -608,10 +611,10 @@ class KVdbUtil {
     }
     try {
       this.kvStore!.on('syncComplete', callback);
-      console.info('Succeeded in subscribing to syncComplete.');
+      logger.info('Succeeded in subscribing to syncComplete.');
     } catch (e) {
       const error = e as BusinessError;
-      console.error(`Failed to subscribe to syncComplete. Code:${error.code},message:${error.message}`);
+      logger.error(`Failed to subscribe to syncComplete. Code:${error.code},message:${error.message}`);
       throw error;
     }
   }
@@ -626,10 +629,10 @@ class KVdbUtil {
 
     try {
       this.kvStore!.off('dataChange');
-      console.info('Succeeded in unsubscribing from data changes.');
+      logger.info('Succeeded in unsubscribing from data changes.');
     } catch (e) {
       const error = e as BusinessError;
-      console.error(`Failed to unsubscribe from data changes. Code:${error.code},message:${error.message}`);
+      logger.error(`Failed to unsubscribe from data changes. Code:${error.code},message:${error.message}`);
       throw error;
     }
   }
@@ -646,11 +649,11 @@ class KVdbUtil {
     return new Promise((resolve, reject) => {
       this.kvStore!.backup(backupFile, (err) => {
         if (err) {
-          console.error(`Failed to backup database. Code:${err.code},message:${err.message}`);
+          logger.error(`Failed to backup database. Code:${err.code},message:${err.message}`);
           reject(err);
           return;
         }
-        console.info('Succeeded in backing up database.');
+        logger.info('Succeeded in backing up database.');
         resolve();
       });
     });
@@ -668,11 +671,11 @@ class KVdbUtil {
     return new Promise((resolve, reject) => {
       this.kvStore!.restore(backupFile, (err) => {
         if (err) {
-          console.error(`Failed to restore database. Code:${err.code},message:${err.message}`);
+          logger.error(`Failed to restore database. Code:${err.code},message:${err.message}`);
           reject(err);
           return;
         }
-        console.info('Succeeded in restoring database.');
+        logger.info('Succeeded in restoring database.');
         resolve();
       });
     });
@@ -689,10 +692,10 @@ class KVdbUtil {
 
     try {
       await this.kvStore!.deleteBackup(backupFiles);
-      console.info('Succeeded in deleting backup.');
+      logger.info('Succeeded in deleting backup.');
     } catch (e) {
       const error = e as BusinessError;
-      console.error(`Failed to delete backup. Code:${error.code},message:${error.message}`);
+      logger.error(`Failed to delete backup. Code:${error.code},message:${error.message}`);
       throw error;
     }
   }
@@ -708,11 +711,11 @@ class KVdbUtil {
     return new Promise((resolve, reject) => {
       this.kvManager!.closeKVStore(this.appId, this.storeId, (err: BusinessError) => {
         if (err) {
-          console.error(`Failed to close KVStore. Code:${err.code},message:${err.message}`);
+          logger.error(`Failed to close KVStore. Code:${err.code},message:${err.message}`);
           reject(err);
           return;
         }
-        console.info('Succeeded in closing KVStore.');
+        logger.info('Succeeded in closing KVStore.');
         this.kvStore = undefined;
         resolve();
       });
@@ -730,11 +733,11 @@ class KVdbUtil {
     return new Promise((resolve, reject) => {
       this.kvManager!.deleteKVStore(this.appId, this.storeId, (err: BusinessError) => {
         if (err) {
-          console.error(`Failed to delete KVStore. Code:${err.code},message:${err.message}`);
+          logger.error(`Failed to delete KVStore. Code:${err.code},message:${err.message}`);
           reject(err);
           return;
         }
-        console.info('Succeeded in deleting KVStore.');
+        logger.info('Succeeded in deleting KVStore.');
         this.kvStore = undefined;
         resolve();
       });

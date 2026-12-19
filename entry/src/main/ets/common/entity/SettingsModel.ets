@@ -6,6 +6,9 @@ import { ReadingTheme } from "./NovelModel";
 import { networkModeState, parseNetworkMode, DEFAULT_IMAGE_HOST } from "../../services/direct/NetworkModeState";
 import { pixivHosts } from "../../services/direct/PixivHosts";
 import { webview } from "@kit.ArkWeb";
+import { createLogger } from '../utils/Logger';
+
+const logger = createLogger('SettingsModel');
 
 /**
  * UI 设定类
@@ -48,9 +51,9 @@ export class _UISettings {
       this.reading_flip_mode = (json["reading_flip_mode"] as string) ?? this.reading_flip_mode;
       this.reading_volume_paging = (json["reading_volume_paging"] as boolean) ?? this.reading_volume_paging;
 
-      console.info("[UISettings] UI配置加载成功");
+      logger.info("[UISettings] UI配置加载成功");
     } catch (e) {
-      console.error("[UISettings] JSON 解析失败，使用默认配置", e);
+      logger.error("[UISettings] JSON 解析失败，使用默认配置", e);
     }
   }
 
@@ -72,7 +75,7 @@ export class _UISettings {
       const jsonStr: string = JSON.stringify(data);
       await preferenceUtil.put(AppConstants.KEY_UI_SETTINGS, jsonStr);
     } catch (error) {
-      console.error("[UISettings] 保存失败:", error);
+      logger.error("[UISettings] 保存失败:", error);
     }
   }
 
@@ -89,9 +92,9 @@ export class _UISettings {
       this.reading_flip_mode = 'scroll';
       this.reading_volume_paging = false;
       this.save();
-      console.info("[UISettings] UI配置已恢复默认");
+      logger.info("[UISettings] UI配置已恢复默认");
     } catch (error) {
-      console.error("[UISettings] 重置失败:", error);
+      logger.error("[UISettings] 重置失败:", error);
     }
   }
 
@@ -241,9 +244,9 @@ export class AppSettings {
       }
       const json: Record<string, Object> = JSON.parse(jsonStr);
       this.applyFields(json);
-      console.info("[AppSettings] App配置加载成功");
+      logger.info("[AppSettings] App配置加载成功");
     } catch (e) {
-      console.error("[AppSettings] JSON 解析失败，使用默认配置", e);
+      logger.error("[AppSettings] JSON 解析失败，使用默认配置", e);
     }
     // 无论是否有持久化数据，都把当前值同步给直连层
     this.syncNetworkState();
@@ -303,7 +306,7 @@ export class AppSettings {
       const jsonStr: string = JSON.stringify(data);
       await preferenceUtil.put(AppConstants.KEY_APP_SETTINGS, jsonStr);
     } catch (error) {
-      console.error("[AppSettings] 保存失败:", error);
+      logger.error("[AppSettings] 保存失败:", error);
     }
   }
 
@@ -331,7 +334,7 @@ export class AppSettings {
     try {
       if (proxyUrl.length === 0) {
         webview.ProxyController.removeProxyOverride(() => {
-          console.info("[AppSettings] arkweb proxy override removed");
+          logger.info("[AppSettings] arkweb proxy override removed");
         });
         return;
       }
@@ -341,10 +344,10 @@ export class AppSettings {
       config.insertBypassRule("*.iqdb.org");
       config.insertBypassRule("*.ascii2d.net");
       webview.ProxyController.applyProxyOverride(config, () => {
-        console.info("[AppSettings] arkweb proxy override applied");
+        logger.info("[AppSettings] arkweb proxy override applied");
       });
     } catch (e) {
-      console.error("[AppSettings] arkweb proxy sync failed", e);
+      logger.error("[AppSettings] arkweb proxy sync failed", e);
     }
   }
 
@@ -462,9 +465,9 @@ export class AppSettings {
 
       this.syncNetworkState();
       this.save()
-      console.info("[AppSettings] App配置已恢复默认");
+      logger.info("[AppSettings] App配置已恢复默认");
     } catch (error) {
-      console.error("[AppSettings] 重置失败:", error);
+      logger.error("[AppSettings] 重置失败:", error);
     }
   }
 

@@ -1,4 +1,7 @@
 import { common, Want, wantConstant } from "@kit.AbilityKit"
+import { createLogger } from './Logger';
+
+const logger = createLogger('JumpUtils');
 
 /**
  * 跳转工具类（隐式Want跳转、邮件等）
@@ -41,9 +44,9 @@ export class JumpUtil {
         uri: url,
       }
       await JumpUtil.getContext().startAbility(want);
-      console.info(`[JumpUtil] goToWeb succeed: ${url}`);
+      logger.info(`[JumpUtil] goToWeb succeed: ${url}`);
     } catch (error) {
-      console.error(`[JumpUtil] goToWeb failed: ${JSON.stringify(error)}`);
+      logger.error(`[JumpUtil] goToWeb failed: ${JSON.stringify(error)}`);
     }
   }
 
@@ -59,9 +62,9 @@ export class JumpUtil {
         uri: address,
       }
       await JumpUtil.getContext().startAbility(want);
-      console.info(`[JumpUtil] handleMailto succeed: ${address}`);
+      logger.info(`[JumpUtil] handleMailto succeed: ${address}`);
     } catch (error) {
-      console.error(`[JumpUtil] handleMailto failed: ${JSON.stringify(error)}`);
+      logger.error(`[JumpUtil] handleMailto failed: ${JSON.stringify(error)}`);
     }
   }
 
@@ -92,18 +95,18 @@ export class JumpUtil {
 
     let abilityStartCallback: common.AbilityStartCallback = {
       onError: (code: number, name: string, message: string) => {
-        console.error(`[JumpUtil] handleMail onError code: ${code} name: ${name} message: ${message}`);
+        logger.error(`[JumpUtil] handleMail onError code: ${code} name: ${name} message: ${message}`);
       },
       onResult: (result) => {
-        console.info(`[JumpUtil] handleMail onResult result: ${JSON.stringify(result)}`);
+        logger.info(`[JumpUtil] handleMail onResult result: ${JSON.stringify(result)}`);
       }
     }
 
     JumpUtil.getContext().startAbilityByType("mail", wantParam, abilityStartCallback, (err) => {
       if (err) {
-        console.error(`[JumpUtil] handleMail startAbilityByType fail, err: ${JSON.stringify(err)}`);
+        logger.error(`[JumpUtil] handleMail startAbilityByType fail, err: ${JSON.stringify(err)}`);
       } else {
-        console.info(`[JumpUtil] handleMail startAbilityByType success`);
+        logger.info(`[JumpUtil] handleMail startAbilityByType success`);
       }
     });
   }

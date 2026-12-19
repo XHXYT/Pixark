@@ -6,6 +6,9 @@ import { pixiv } from '../../services/PixivService';
 import { accountState } from '../../services/AccountState';
 import { PixState } from "../../entryability/AppState";
 import { EventHub, EventKey } from "../../common/utils/EventHub";
+import { createLogger } from '../../common/utils/Logger';
+
+const logger = createLogger('UserAccounts');
 
 
 @Builder
@@ -67,7 +70,7 @@ struct UserAccounts {
             // 返回主页
             // PixState.pageStack.pop();
           } catch (error) {
-            console.error('Switch account failed', error);
+            logger.error('Switch account failed', error);
           } finally {
             this.isLoading = false;
           }
@@ -138,7 +141,7 @@ struct UserAccounts {
             this.users.splice(index, 1, userAccount)
           }
         } catch (e) {
-          console.warn(`Fetch detail for ${u.userId} failed`, e);
+          logger.warn(`Fetch detail for ${u.userId} failed`, e);
         }
       });
 

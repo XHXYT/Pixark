@@ -1,3 +1,6 @@
+import { createLogger } from './Logger';
+
+const logger = createLogger('AnimationUtil');
 
 class Animation {
 
@@ -26,7 +29,7 @@ class Animation {
         })
       }
     } else {
-      console.error('animTo UIContext未初始化')
+      logger.error('animTo UIContext未初始化')
     }
   }
 

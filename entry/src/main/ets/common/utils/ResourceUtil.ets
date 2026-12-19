@@ -1,5 +1,8 @@
 import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { createLogger } from './Logger';
+
+const logger = createLogger('ResourceUtil');
 
 /**
  * 资源工具类 (统一管理字符串、颜色资源的解析)
@@ -41,7 +44,7 @@ export class _ResourceUtils {
     try {
       return ctx.resourceManager.getStringSync(resource.id);
     } catch (error) {
-      console.error(`[ResourceUtils] getStringSync failed, error: ${JSON.stringify(error)}`);
+      logger.error(`[ResourceUtils] getStringSync failed, error: ${JSON.stringify(error)}`);
       return '';
     }
   }
@@ -66,7 +69,7 @@ export class _ResourceUtils {
         decimal = ctx.resourceManager.getColorSync(color.id);
       } catch (error) {
         const err = error as BusinessError;
-        console.error(`[ResourceUtils] getColorSync failed, error code: ${err.code}, message: ${err.message}`);
+        logger.error(`[ResourceUtils] getColorSync failed, error code: ${err.code}, message: ${err.message}`);
         return '';
       }
     } else {

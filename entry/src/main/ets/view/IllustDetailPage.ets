@@ -813,12 +813,12 @@ struct IllustDetailContent {
         .fontColor($r('sys.color.font_primary'))
         .width('100%')
         .onVisibleAreaChange([0.0, 1.0], (isExpanding: boolean, currentRatio: number) => {
-          console.debug(`Test Text isExpanding: ${isExpanding}, currentRatio: ${currentRatio}`)
+          logger.debug(`Test Text isExpanding: ${isExpanding}, currentRatio: ${currentRatio}`)
           if (isExpanding && currentRatio >= 1.0) {
             this.onTitle(this.iDV.detailData!.title)
           }
           if (!isExpanding && currentRatio <= 0.0) {
-            console.debug('Test Text is completely invisible.')
+            logger.debug('Test Text is completely invisible.')
           }
         })
       // 统计数据行：观看人数 + 喜欢数 + 时间

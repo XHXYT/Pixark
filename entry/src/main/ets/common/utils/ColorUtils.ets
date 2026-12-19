@@ -1,4 +1,6 @@
+import { createLogger } from './Logger';
 
+const logger = createLogger('ColorUtils');
 
 class Color {
 
@@ -76,7 +78,7 @@ class Color {
    */
   private getNormalColor(color: ResourceColor): number {
     if (!this.context) {
-      console.error(`颜色工具没有初始化`);
+      logger.error(`颜色工具没有初始化`);
       throw new Error('颜色工具没有初始化');
     }
     if (typeof color === 'number') return color;
@@ -89,7 +91,7 @@ class Color {
     try {
       return this.context.resourceManager.getColorSync(color.id);
     } catch (error) {
-      console.error(`getColorSync错误，message: ${error.message}`);
+      logger.error(`getColorSync错误，message: ${error.message}`);
       throw new Error(`getColorSync错误，message: ${error.message}`);
     }
   }

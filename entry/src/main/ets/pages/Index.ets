@@ -420,14 +420,14 @@ struct Index {
             direction: !PixState.TabBarVertical ? PanDirection.Down : PanDirection.None
           })
             .onActionStart((event?: GestureEvent) => {
-              console.info('Pan start')
+              logger.info('Pan start')
             })
             // 通过Tab组件的TabsController的实例，改变其index，达到跳转一级Tabs的效果
             .onActionEnd(() => {
               if (PixState.windowHeight > PixState.windowWidth) {
                 if (PixState.currentTab == 0) {
                   PixState.tabsController.changeIndex(1)
-                  console.debug('Pan end')
+                  logger.debug('Pan end')
                 }
               }
             }))

@@ -2,6 +2,9 @@ import { promptAction } from "@kit.ArkUI"
 import { AsyncCallback } from "@kit.BasicServicesKit"
 import { BusinessError } from "@kit.BasicServicesKit";
 import { common, Want } from "@kit.AbilityKit";
+import { createLogger } from './Logger';
+
+const logger = createLogger('ToastUtils');
 
 class ToastUtils {
   UIContext: UIContext | undefined
@@ -19,11 +22,11 @@ class ToastUtils {
         return resourceString;
       } catch (err) {
         let error = err as BusinessError;
-        console.error('getResourceString', `error code=${error.code}, message=${error.message}`);
+        logger.error('getResourceString', `error code=${error.code}, message=${error.message}`);
         return ''
       }
     } else {
-      console.error('px2vp UIContext未初始化')
+      logger.error('px2vp UIContext未初始化')
       return ''
     }
   }
@@ -32,7 +35,7 @@ class ToastUtils {
     try {
       this.UIContext?.getPromptAction().showToast(options)
     } catch (error) {
-      console.error(`发送通知失败 code: ${error.code} message: ${error.message}`)
+      logger.error(`发送通知失败 code: ${error.code} message: ${error.message}`)
     }
   }
 
@@ -40,7 +43,7 @@ class ToastUtils {
     try {
       this.UIContext?.animateTo(value, event)
     } catch (error) {
-      console.error(`执行函数失败 code: ${error.code} message: ${error.message}`)
+      logger.error(`执行函数失败 code: ${error.code} message: ${error.message}`)
     }
   }
 
@@ -48,7 +51,7 @@ class ToastUtils {
     if (this.UIContext) {
       return this.UIContext.px2vp(value)
     } else {
-      console.error('px2vp UIContext未初始化')
+      logger.error('px2vp UIContext未初始化')
       return value
     }
   }
@@ -59,21 +62,21 @@ class ToastUtils {
     } catch (error) {
       let message = (error as BusinessError).message
       let code = (error as BusinessError).code
-      console.error(`${key} showDialog error code is ${code}, message is ${message}`)
+      logger.error(`${key} showDialog error code is ${code}, message is ${message}`)
     }
   }
 
   showAlertDialog(options: AlertDialogParamWithConfirm | AlertDialogParamWithButtons | AlertDialogParamWithOptions, key?: string) {
     try {
       if (!this.UIContext) {
-        console.error(`[ToastUtils] #showAlertDialog ${key}: UIContext未初始化`)
+        logger.error(`[ToastUtils] #showAlertDialog ${key}: UIContext未初始化`)
         throw new Error('[ToastUtils] UIContext未初始化')
       }
       this.UIContext.showAlertDialog(options)
     } catch (error) {
       let message = (error as BusinessError).message
       let code = (error as BusinessError).code
-      console.error(`[ToastUtils] ${key} showDialog error code is ${code}, message is ${message}`)
+      logger.error(`[ToastUtils] ${key} showDialog error code is ${code}, message is ${message}`)
     }
   }
 
@@ -87,10 +90,10 @@ class ToastUtils {
       try {
         applicationContext.restartApp(want); // 关键重启方法
       } catch (error) {
-        console.error(`重启失败: ${JSON.stringify(error)}`);
+        logger.error(`重启失败: ${JSON.stringify(error)}`);
       }
     } else {
-      console.error('restartApp context未初始化')
+      logger.error('restartApp context未初始化')
     }
   }
 
@@ -98,10 +101,10 @@ class ToastUtils {
     if (this.context) {
       const applicationContext = this.context.getApplicationContext();
       applicationContext.killAllProcesses().catch((err: BusinessError) => {
-        console.error(`应用进程关闭失败，name：${err.name} message: ${err.message}`)
+        logger.error(`应用进程关闭失败，name：${err.name} message: ${err.message}`)
       })
     } else {
-      console.error('restartApp context未初始化')
+      logger.error('restartApp context未初始化')
     }
   }
 
