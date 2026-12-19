@@ -37,6 +37,11 @@ export class SearchHistoryTable extends AutoTable<SearchHistoryInfo> {
     return item.id
   }
 
+  /** 高频查询字段索引：按关键词+模式 查重/更新 */
+  protected getIndexColumns(): string[][] {
+    return [['keyword', 'search_type']]
+  }
+
   /**
    * 查询所有搜索历史，按时间倒序（保留原样，不改动）
    */

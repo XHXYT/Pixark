@@ -75,9 +75,10 @@ export default class DownloadRecordInfo {
   status: number = 0;
 
   /**
-   * 下载进度
+   * 下载进度（落库：节流写入，重启后据此展示上次进度）
    */
   @Trace
+  @Column({ name: 'progress', type: 'INTEGER', defaultValue: 0 })
   progress: number = 0;
 
   /**

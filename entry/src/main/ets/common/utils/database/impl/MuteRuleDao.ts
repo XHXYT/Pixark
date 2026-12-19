@@ -34,6 +34,11 @@ export class MuteRuleTable extends AutoTable<MuteRuleInfo> {
     return item.id
   }
 
+  /** 高频查询字段索引：按目标键命中屏蔽规则 */
+  protected getIndexColumns(): string[][] {
+    return [['target_key']]
+  }
+
   /**
    * 查询全部规则，按创建时间倒序（新添加的排前面）
    */

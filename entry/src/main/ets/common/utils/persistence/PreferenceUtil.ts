@@ -1,10 +1,10 @@
 
 import { preferences } from '@kit.ArkData';
-import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { Context } from '@ohos.abilityAccessCtrl';
+import { createLogger } from '../Logger';
 
-const TAG: string = 'PreferenceUtil';
+const slogger = createLogger('PreferenceUtil');
 
 /**
  * 首选项工具类
@@ -38,16 +38,16 @@ class PreferenceUtil {
    */
   public async init(context: Context, fileName: string = 'configPreference'): Promise<void> {
     if (this._preference) {
-      hilog.warn(0x000, TAG, 'PreferencesUtil has already been initialized.');
+      slogger.warn('PreferencesUtil has already been initialized.');
       return;
     }
     this._context = context;
     try {
       this._preference = await preferences.getPreferences(context, { name: fileName });
-      hilog.info(0x000, TAG, `Preferences initialized successfully with file: ${fileName}`);
+      slogger.info(`Preferences initialized successfully with file: ${fileName}`);
     } catch (error) {
       const err = error as BusinessError;
-      hilog.error(0x000, TAG, `Failed to initialize preferences. Code: ${err.code}, Message: ${err.message}`);
+      slogger.error(`Failed to initialize preferences. Code: ${err.code}, Message: ${err.message}`);
       throw new Error(`${err}`);
     }
   }
@@ -76,10 +76,10 @@ class PreferenceUtil {
     this._ensureInitialized();
     try {
       this._preference!.putSync(key, value);
-      hilog.info(0x000, TAG, `PutSync key: ${key}, value:${value} to cache.`);
+      slogger.info(`PutSync key: ${key}, value:${value} to cache.`);
     } catch (error) {
       const err = error as BusinessError;
-      hilog.error(0x000, TAG, `Failed to put key '${key}' to cache. Code:${err.code}, Message: ${err.message}`);
+      slogger.error(`Failed to put key '${key}' to cache. Code:${err.code}, Message: ${err.message}`);
       throw new Error(`${err}`);
     }
   }
@@ -93,10 +93,10 @@ class PreferenceUtil {
     this._ensureInitialized();
     try {
       await this._preference!.flush();
-      hilog.info(0x000, TAG, 'Saved preferences to disk successfully.');
+      slogger.info('Saved preferences to disk successfully.');
     } catch (error) {
       const err = error as BusinessError;
-      hilog.error(0x000, TAG, `Failed to save preferences. Code: ${err.code}, Message:${err.message}`);
+      slogger.error(`Failed to save preferences. Code: ${err.code}, Message:${err.message}`);
       throw new Error(`${err}`);
     }
   }
@@ -114,10 +114,10 @@ class PreferenceUtil {
     try {
       await this._preference!.put(key, value);
       await this._preference!.flush();
-      hilog.info(0x000, TAG, `Saved key: ${key}, value: ${value}`);
+      slogger.info(`Saved key: ${key}, value: ${value}`);
     } catch (error) {
       const err = error as BusinessError;
-      hilog.error(0x000, TAG, `Failed to save key '${key}'. Code: ${err.code}, Message: ${err.message}`);
+      slogger.error(`Failed to save key '${key}'. Code: ${err.code}, Message: ${err.message}`);
       throw new Error(`${err}`);
     }
   }
@@ -132,11 +132,11 @@ class PreferenceUtil {
     this._ensureInitialized();
     try {
       const value = await this._preference!.get(key, defValue);
-      hilog.info(0x000, TAG, `Retrieved key: ${key}, value: ${value}`);
+      slogger.info(`Retrieved key: ${key}, value: ${value}`);
       return value as T;
     } catch (error) {
       const err = error as BusinessError;
-      hilog.error(0x000, TAG, `Failed to get key '${key}'. Code: ${err.code}, Message: ${err.message}`);
+      slogger.error(`Failed to get key '${key}'. Code: ${err.code}, Message: ${err.message}`);
       return defValue as T; // 发生错误时返回默认值
     }
   }
@@ -151,10 +151,10 @@ class PreferenceUtil {
     try {
       await this._preference!.delete(key);
       await this._preference!.flush();
-      hilog.info(0x000, TAG, `Deleted key: ${key}`);
+      slogger.info(`Deleted key: ${key}`);
     } catch (error) {
       const err = error as BusinessError;
-      hilog.error(0x000, TAG, `Failed to delete key '${key}'. Code: ${err.code}, Message: ${err.message}`);
+      slogger.error(`Failed to delete key '${key}'. Code: ${err.code}, Message: ${err.message}`);
       throw new Error(`${err}`);
     }
   }
@@ -168,10 +168,10 @@ class PreferenceUtil {
     try {
       await this._preference!.clear();
       await this._preference!.flush();
-      hilog.info(0x000, TAG, 'Cleared all preferences.');
+      slogger.info('Cleared all preferences.');
     } catch (error) {
       const err = error as BusinessError;
-      hilog.error(0x000, TAG, `Failed to clear preferences. Code: ${err.code}, Message: ${err.message}`);
+      slogger.error(`Failed to clear preferences. Code: ${err.code}, Message: ${err.message}`);
       throw new Error(`${err}`);
     }
   }
@@ -187,7 +187,7 @@ class PreferenceUtil {
       return await this._preference!.has(key);
     } catch (error) {
       const err = error as BusinessError;
-      hilog.error(0x000, TAG, `Failed to check key '${key}'. Code: ${err.code}, Message: ${err.message}`);
+      slogger.error(`Failed to check key '${key}'. Code: ${err.code}, Message: ${err.message}`);
       return false;
     }
   }
@@ -202,10 +202,10 @@ class PreferenceUtil {
       try {
         this._preference = null;
         this._context = null;
-        hilog.info(0x000, TAG, 'Preferences instance closed.');
+        slogger.info('Preferences instance closed.');
       } catch (error) {
         const err = error as BusinessError;
-        hilog.error(0x000, TAG, `Failed to close preferences. Code: ${err.code}, Message: ${err.message}`);
+        slogger.error(`Failed to close preferences. Code: ${err.code}, Message: ${err.message}`);
       }
     }
   }

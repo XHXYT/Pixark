@@ -41,6 +41,17 @@ export class IllustDetailViewModel implements IIllustSwiperProvider {
   @Trace sharedId: string = ''
   @Trace longTakeAnimationProperties: LongTakeAnimationProperties = new LongTakeAnimationProperties();
 
+  /** 页面销毁标记（dispose 后丢弃所有在途回包） */
+  private disposed: boolean = false
+  /** 详情请求序号（快速切换作品时只认最新一次回包） */
+  private detailReqId: number = 0
+
+  /** 页面销毁时调用：使在途请求全部失效 */
+  dispose(): void {
+    this.disposed = true
+    this.detailReqId++
+  }
+
   // 图片 URL 数组
   get imageList(): PixivImage[] {
     if (!this.detailData) return [];
@@ -80,9 +91,15 @@ export class IllustDetailViewModel implements IIllustSwiperProvider {
   }
 
   async loadIllustDetail(id: number) {
+    const reqId = ++this.detailReqId
     try {
       logger.debug(`>>> 开始加载插画详情, ID: ${id}`);
-      this.detailData = await pixiv.getIllustDetail(id);
+      const data = await pixiv.getIllustDetail(id);
+      // 页面已销毁或已有更新的请求：丢弃过期回包，避免旧数据覆盖新页面
+      if (this.disposed || reqId !== this.detailReqId) {
+        return
+      }
+      this.detailData = data;
       // 同步本地关注状态，确保按钮显示正确
       if (this.detailData && this.detailData.user) {
         this.isFollow = this.detailData.user.is_followed;
@@ -118,6 +135,10 @@ export class IllustDetailViewModel implements IIllustSwiperProvider {
     try {
       // 统一调用改造后的 Service 方法
       const data = await pixiv.getRelatedIllusts(id || 0, nextUrl);
+      // 页面已销毁：丢弃回包
+      if (this.disposed) {
+        return
+      }
       const newIllusts = muteFilter.filterIllusts(data.illusts || []);
 
       if (nextUrl) {

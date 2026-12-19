@@ -103,9 +103,36 @@ export default abstract class AutoTable<T> extends AbsTable<T> {
       // 自动迁移（如果表已存在，对比并新增缺失的列）
       logger.info(`[DB_INIT] 建表成功，准备检查迁移...`);
       await this.autoMigrate(db);
+      // 高频查询字段索引（子类按需声明，重复执行幂等）
+      await this.ensureIndexes(db);
     } catch (e) {
       logger.error(`[DB_INIT] init failed: ${JSON.stringify(e)}`);
       throw e;
+    }
+  }
+
+  /**
+   * 需要建索引的列组合（子类可重写；每项为一组列名，如 [['keyword', 'search_type']]）
+   */
+  protected getIndexColumns(): string[][] {
+    return [];
+  }
+
+  /** 建索引（CREATE INDEX IF NOT EXISTS，幂等；失败不阻断初始化） */
+  private async ensureIndexes(db: rdb.RdbStore): Promise<void> {
+    const groups = this.getIndexColumns();
+    for (const cols of groups) {
+      if (cols.length === 0) {
+        continue;
+      }
+      const indexName = `idx_${this.tableName}_${cols.join('_')}`;
+      const sql = `CREATE INDEX IF NOT EXISTS ${indexName} ON ${this.tableName} (${cols.join(', ')})`;
+      try {
+        await db.executeSql(sql);
+        logger.info(`[DB_INDEX] ensured: ${indexName}`);
+      } catch (e) {
+        logger.error(`[DB_INDEX] ensure failed: ${sql}`, e);
+      }
     }
   }
 

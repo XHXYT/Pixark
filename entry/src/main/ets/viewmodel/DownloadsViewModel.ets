@@ -327,6 +327,20 @@ export class DownloadsViewModel {
     }
   }
 
+  /** 进度落库节流时间戳（task_id -> 上次写库时间） */
+  private progressPersistAt: Map<string, number> = new Map<string, number>();
+
+  /** 进度落库（同任务 2s 内最多写一次，避免高频写盘） */
+  private persistProgressThrottled(record: DownloadRecordInfo): void {
+    const last = this.progressPersistAt.get(record.task_id) ?? 0;
+    const now = Date.now();
+    if (now - last < 2000) return;
+    this.progressPersistAt.set(record.task_id, now);
+    if (!this.context) return;
+    getDownloadRecordTable(this.context).updateProgress(record.task_id, Math.round(record.progress))
+      .catch((e: Error): void => logger.warn(`persistProgress failed, tid: ${record.task_id}`, e));
+  }
+
   /** 获取任务列表 */
   async fetchSysTask() {
     if (!this.context) return;
@@ -376,10 +390,10 @@ export class DownloadsViewModel {
         record.fanbox_post_id = rawRecord.fanbox_post_id ?? '';
         record.fanbox_creator_id = rawRecord.fanbox_creator_id ?? '';
         record.create_time = rawRecord.create_time;
-        // 直连任务：未完成的重新入队等待调度（重启恢复）
+        // 直连任务：未完成的重新入队等待调度（重启恢复）；
+        // 进度保留落库值供列表展示，真正开跑时由 tryRunDirectTask 归零
         if (this.isDirectTaskId(record.task_id) && record.status !== request.agent.State.COMPLETED) {
           record.status = request.agent.State.INITIALIZED;
-          record.progress = 0;
         }
 
         return record;
@@ -1892,6 +1906,7 @@ export class DownloadsViewModel {
             if (pct > record.progress) {
               record.progress = pct;
               this.notifyDirectProgress(record, pct, received, totalSize);
+              this.persistProgressThrottled(record);
             }
           }
         }, (): boolean => this.directCancelled.has(taskId));
@@ -1961,6 +1976,7 @@ export class DownloadsViewModel {
       if (pct > record.progress) {
         record.progress = pct;
         this.notifyDirectProgress(record, pct, received, totalSize);
+        this.persistProgressThrottled(record);
       }
     };
 

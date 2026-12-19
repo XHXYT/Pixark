@@ -1,4 +1,4 @@
-import { AbilityConstant, common, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, common, Configuration, ConfigurationConstant, UIAbility, Want, errorManager } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { kvDbUtil } from '../common/utils/KVdbUtil';
 import { toastUtil } from '../common/utils/ToastUtils';
@@ -48,6 +48,8 @@ export default class EntryAbility extends UIAbility {
 
   // --- 生命周期 ---
   async onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): Promise<void> {
+    // 全局崩溃兜底：最先注册，覆盖后续所有初始化链路
+    this.registerCrashHandlers()
     // 应用接续：任务默认可接续，启动时先声明不可接续（仅详情页显示时经 enterContinuable 打开）
     this.context.setMissionContinueState(AbilityConstant.ContinueState.INACTIVE)
       .then(() => {
@@ -70,6 +72,30 @@ export default class EntryAbility extends UIAbility {
         ContinuationUtil.setPending(payload);
         logger.info('Continuation', `Cold start continuation received: ${payload.route}`);
       }
+    }
+  }
+
+  /**
+   * 全局崩溃 / 未处理 Promise 兜底：写入统一日志，便于从 hilog 定位闪退上下文
+   */
+  private registerCrashHandlers(): void {
+    try {
+      const observer: errorManager.ErrorObserver = {
+        onUnhandledException: (errMsg: string): void => {
+          logger.error('Crash', `Unhandled exception: ${errMsg}`)
+          // 注册 error 观察者后系统不再自动退出：主动结束自身，避免白屏卡死
+          this.context.terminateSelf().catch((e: BusinessError): void => {
+            logger.error('Crash', `terminateSelf failed: ${JSON.stringify(e)}`)
+          })
+        }
+      }
+      errorManager.on('error', observer)
+      errorManager.on('unhandledRejection', (reason: Object): void => {
+        logger.error('Crash', `Unhandled rejection: ${JSON.stringify(reason)}`)
+      })
+      logger.info('Crash', 'Global error handlers registered.')
+    } catch (e) {
+      logger.error('Crash', `registerCrashHandlers failed: ${JSON.stringify(e)}`)
     }
   }
 
@@ -506,10 +532,10 @@ onForeground(): void {
       windowClass.on('freeWindowModeChange', (data) => {
         PixState.windowMode = data
         this.onWindowModeChange(windowClass)
-        console.debug(`WindowMode 当前窗口状态：${PixState.windowMode}`)
+        logger.debug('WindowMode', `当前窗口状态：${PixState.windowMode}`)
       });
     } catch (exception) {
-      console.error(`Failed to enable the listener for free window mode changes. Cause code: ${exception.code}, message: ${exception.message}`);
+      logger.error('WindowMode', `Failed to enable the listener for free window mode changes. Cause code: ${exception.code}, message: ${exception.message}`);
     }
   }
 
@@ -549,7 +575,7 @@ onForeground(): void {
           this.isFirstStart = false
         }
       } catch (exception) {
-        console.error(`WindowMode Failed to change the window limits. Cause code: ${exception.code}, message: ${exception.message}`);
+        logger.error('WindowMode', `Failed to change the window limits. Cause code: ${exception.code}, message: ${exception.message}`);
       }
       logger.info("WindowMode", `当前为PC窗口模式 bottom: ${PixState.bottomRectHeight} mode: ${PixState.windowMode}`)
     } catch (exception) {

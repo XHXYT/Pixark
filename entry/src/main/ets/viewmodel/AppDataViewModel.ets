@@ -31,12 +31,45 @@ interface ImportDataStructure {
 
 @ObservedV2
 export class AppDataViewModel {
-  private context: Context = _PixState.Context;
-  private searchHistoryDB = new SearchHistoryTable(this.context);
-  private illustHistoryDB = new IllustHistoryTable(this.context);
-  private novelHistoryDB = new NovelHistoryTable(this.context);
-  private novelBookmarkDB = new NovelBookmarkTable(this.context);
-  private downloadRecordDB: DownloadRecordTable = getDownloadRecordTable(this.context);
+  private ctxCache: Context | null = null;
+  private searchHistoryDB: SearchHistoryTable | null = null;
+  private illustHistoryDB: IllustHistoryTable | null = null;
+  private novelHistoryDB: NovelHistoryTable | null = null;
+  private novelBookmarkDB: NovelBookmarkTable | null = null;
+  private downloadRecordDB: DownloadRecordTable | null = null;
+
+  /** 上下文懒获取：避免模块导入期 _PixState.Context 尚未注入导致建库失败 */
+  private getCtx(): Context {
+    if (!this.ctxCache) {
+      this.ctxCache = _PixState.Context;
+    }
+    return this.ctxCache;
+  }
+
+  private getSearchHistoryDB(): SearchHistoryTable {
+    if (!this.searchHistoryDB) this.searchHistoryDB = new SearchHistoryTable(this.getCtx());
+    return this.searchHistoryDB;
+  }
+
+  private getIllustHistoryDB(): IllustHistoryTable {
+    if (!this.illustHistoryDB) this.illustHistoryDB = new IllustHistoryTable(this.getCtx());
+    return this.illustHistoryDB;
+  }
+
+  private getNovelHistoryDB(): NovelHistoryTable {
+    if (!this.novelHistoryDB) this.novelHistoryDB = new NovelHistoryTable(this.getCtx());
+    return this.novelHistoryDB;
+  }
+
+  private getNovelBookmarkDB(): NovelBookmarkTable {
+    if (!this.novelBookmarkDB) this.novelBookmarkDB = new NovelBookmarkTable(this.getCtx());
+    return this.novelBookmarkDB;
+  }
+
+  private getDownloadRecordDB(): DownloadRecordTable {
+    if (!this.downloadRecordDB) this.downloadRecordDB = getDownloadRecordTable(this.getCtx());
+    return this.downloadRecordDB;
+  }
 
   @Trace imageCacheSize: string = '计算中...';
   @Trace pictureCacheSize: string = '计算中...';
@@ -84,7 +117,7 @@ export class AppDataViewModel {
     try {
       const documentSaveOptions = new picker.DocumentSaveOptions();
       documentSaveOptions.newFileNames = [defaultFileName];
-      const documentViewPicker = new picker.DocumentViewPicker(this.context);
+      const documentViewPicker = new picker.DocumentViewPicker(this.getCtx());
       const uris: Array<string> = await documentViewPicker.save(documentSaveOptions);
       if (uris && uris.length > 0) {
         // 使用TRUNC，覆盖写入时清空文件旧内容，防止旧数据尾巴拼接！
@@ -118,7 +151,7 @@ export class AppDataViewModel {
       const documentSelectOptions = new picker.DocumentSelectOptions();
       documentSelectOptions.maxSelectNumber = 1;
       documentSelectOptions.fileSuffixFilters = ['.json'];
-      const documentViewPicker = new picker.DocumentViewPicker(this.context);
+      const documentViewPicker = new picker.DocumentViewPicker(this.getCtx());
       const uris: Array<string> = await documentViewPicker.select(documentSelectOptions);
       if (uris && uris.length > 0) {
         return await this.readJsonFile(uris[0]);
@@ -132,9 +165,9 @@ export class AppDataViewModel {
 
   // 浏览历史（插画 + 小说，附带小说书签）
   async exportIllustHistory() {
-    const illust = await this.illustHistoryDB.queryAllByAccessTimeDesc();
-    const novel = await this.novelHistoryDB.queryAll();
-    const bookmarks = await this.novelBookmarkDB.queryAll();
+    const illust = await this.getIllustHistoryDB().queryAllByAccessTimeDesc();
+    const novel = await this.getNovelHistoryDB().queryAll();
+    const bookmarks = await this.getNovelBookmarkDB().queryAll();
     await this.saveFile({
       illustHistory: illust,
       novelHistory: novel,
@@ -154,17 +187,21 @@ export class AppDataViewModel {
       hasAnySection = true;
       let updateCount = 0;
       let insertCount = 0;
-      for (const item of data.illustHistory) {
-        // 它内部会根据 pid 查询，存在则更新，不存在则新增
-        const existingItems = await this.illustHistoryDB.queryByPid(item.pid);
-        if (existingItems.length > 0) {
-          updateCount++;
-        } else {
-          insertCount++;
+      const list = data.illustHistory;
+      // 整段导入包事务：中途失败回滚，避免半成品数据
+      await this.getIllustHistoryDB().runInTransaction(async () => {
+        for (const item of list) {
+          // 它内部会根据 pid 查询，存在则更新，不存在则新增
+          const existingItems = await this.getIllustHistoryDB().queryByPid(item.pid);
+          if (existingItems.length > 0) {
+            updateCount++;
+          } else {
+            insertCount++;
+          }
+          item.id = existingItems.length > 0 ? existingItems[0].id : null;
+          await this.getIllustHistoryDB().save(item);
         }
-        item.id = existingItems.length > 0 ? existingItems[0].id : null;
-        await this.illustHistoryDB.save(item);
-      }
+      });
       parts.push(`插画记录 新增${insertCount} 更新${updateCount}`);
     }
 
@@ -173,21 +210,24 @@ export class AppDataViewModel {
       hasAnySection = true;
       let updateCount = 0;
       let insertCount = 0;
-      for (const item of data.novelHistory) {
-        // novel_id 唯一：本地已有则覆盖更新（保留导入的进度/位置），否则新增
-        const existingItems = await this.novelHistoryDB.query(
-          this.novelHistoryDB.getPredicates().equalTo('novel_id', item.novelId)
-        );
-        if (existingItems.length > 0) {
-          item.id = existingItems[0].id;
-          await this.novelHistoryDB.update(item);
-          updateCount++;
-        } else {
-          item.id = null;
-          await this.novelHistoryDB.insert(item);
-          insertCount++;
+      const list = data.novelHistory;
+      await this.getNovelHistoryDB().runInTransaction(async () => {
+        for (const item of list) {
+          // novel_id 唯一：本地已有则覆盖更新（保留导入的进度/位置），否则新增
+          const existingItems = await this.getNovelHistoryDB().query(
+            this.getNovelHistoryDB().getPredicates().equalTo('novel_id', item.novelId)
+          );
+          if (existingItems.length > 0) {
+            item.id = existingItems[0].id;
+            await this.getNovelHistoryDB().update(item);
+            updateCount++;
+          } else {
+            item.id = null;
+            await this.getNovelHistoryDB().insert(item);
+            insertCount++;
+          }
         }
-      }
+      });
       parts.push(`小说记录 新增${insertCount} 更新${updateCount}`);
     }
 
@@ -196,18 +236,21 @@ export class AppDataViewModel {
       hasAnySection = true;
       let insertCount = 0;
       let skipCount = 0;
-      for (const item of data.novelBookmarks) {
-        // 同一小说同位置（domPos）的书签视为重复，跳过
-        const existing = await this.novelBookmarkDB.queryByNovel(item.novelId);
-        const dup = existing.some((b: NovelBookmarkInfo): boolean => b.domPos === item.domPos);
-        if (dup) {
-          skipCount++;
-          continue;
+      const list = data.novelBookmarks;
+      await this.getNovelBookmarkDB().runInTransaction(async () => {
+        for (const item of list) {
+          // 同一小说同位置（domPos）的书签视为重复，跳过
+          const existing = await this.getNovelBookmarkDB().queryByNovel(item.novelId);
+          const dup = existing.some((b: NovelBookmarkInfo): boolean => b.domPos === item.domPos);
+          if (dup) {
+            skipCount++;
+            continue;
+          }
+          item.id = null;
+          await this.getNovelBookmarkDB().addBookmark(item);
+          insertCount++;
         }
-        item.id = null;
-        await this.novelBookmarkDB.addBookmark(item);
-        insertCount++;
-      }
+      });
       parts.push(`书签 新增${insertCount} 跳过${skipCount}`);
     }
 
@@ -220,7 +263,7 @@ export class AppDataViewModel {
 
   // 搜索记录
   async exportSearchHistory() {
-    const data = await this.searchHistoryDB.queryAll();
+    const data = await this.getSearchHistoryDB().queryAll();
     await this.saveFile({ searchHistory: data } as Partial<ImportDataStructure>, `PixArk_搜索记录_${this.getDateStr()}.json`);
   }
 
@@ -229,27 +272,30 @@ export class AppDataViewModel {
     if (data?.searchHistory && Array.isArray(data.searchHistory)) {
       let insertCount = 0;
       let updateCount = 0;
+      const list = data.searchHistory;
 
-      for (const item of data.searchHistory) {
-        // 查询本地是否已有该关键词
-        const existing = await this.searchHistoryDB.query(
-          this.searchHistoryDB.getPredicates().equalTo('keyword', item.keyword)
-        );
-        if (existing.length > 0) {
-          // 已存在：如果导入的访问时间更新，则更新本地记录的时间
-          const localItem = existing[0];
-          if (item.accessTime > localItem.accessTime) {
-            localItem.accessTime = item.accessTime;
-            await this.searchHistoryDB.update(localItem);
-            updateCount++;
+      await this.getSearchHistoryDB().runInTransaction(async () => {
+        for (const item of list) {
+          // 查询本地是否已有该关键词
+          const existing = await this.getSearchHistoryDB().query(
+            this.getSearchHistoryDB().getPredicates().equalTo('keyword', item.keyword)
+          );
+          if (existing.length > 0) {
+            // 已存在：如果导入的访问时间更新，则更新本地记录的时间
+            const localItem = existing[0];
+            if (item.accessTime > localItem.accessTime) {
+              localItem.accessTime = item.accessTime;
+              await this.getSearchHistoryDB().update(localItem);
+              updateCount++;
+            }
+          } else {
+            // 不存在：直接插入，保留原始时间
+            item.id = null;
+            await this.getSearchHistoryDB().insert(item);
+            insertCount++;
           }
-        } else {
-          // 不存在：直接插入，保留原始时间
-          item.id = null;
-          await this.searchHistoryDB.insert(item);
-          insertCount++;
         }
-      }
+      });
 
       toastUtil.showToast({ message: `导入完成：新增 ${insertCount} 条，更新${updateCount} 条` });
     } else {
@@ -259,7 +305,7 @@ export class AppDataViewModel {
 
   // 下载记录
   async exportDownloadRecords() {
-    const data = await this.downloadRecordDB.queryAllDesc();
+    const data = await this.getDownloadRecordDB().queryAllDesc();
     await this.saveFile({ downloadRecords: data } as Partial<ImportDataStructure>, `PixArk_下载记录_${this.getDateStr()}.json`);
   }
 
@@ -268,40 +314,43 @@ export class AppDataViewModel {
     if (data?.downloadRecords && Array.isArray(data.downloadRecords)) {
       let insertCount = 0;
       let skipCount = 0;
+      const list = data.downloadRecords;
 
-      for (const item of data.downloadRecords) {
-        // 兼容旧导出文件缺少 page 字段的情况，统一按 0 处理
-        item.page = item.page ?? 0;
-        // novel_id 与 illust_id 命名空间独立（数值可能撞号），必须按 work_type 区分判重：
-        // - novel 记录：按 illust_id 列（存 novel_id）+ work_type='novel' 判断
-        // - illust 记录：按 作品ID+分P 判断
-        let existing: DownloadRecordInfo | null = null;
-        if (item.work_type === 'novel') {
-          const records = await this.downloadRecordDB.queryByIllustId(item.illust_id);
-          existing = records.find((r: DownloadRecordInfo): boolean =>
-            r.work_type === 'novel' || (r.task_id ?? '').startsWith('novel-')) ?? null;
-        } else {
-          existing = await this.downloadRecordDB.queryByIllustAndPage(item.illust_id, item.page);
-        }
+      await this.getDownloadRecordDB().runInTransaction(async () => {
+        for (const item of list) {
+          // 兼容旧导出文件缺少 page 字段的情况，统一按 0 处理
+          item.page = item.page ?? 0;
+          // novel_id 与 illust_id 命名空间独立（数值可能撞号），必须按 work_type 区分判重：
+          // - novel 记录：按 illust_id 列（存 novel_id）+ work_type='novel' 判断
+          // - illust 记录：按 作品ID+分P 判断
+          let existing: DownloadRecordInfo | null = null;
+          if (item.work_type === 'novel') {
+            const records = await this.getDownloadRecordDB().queryByIllustId(item.illust_id);
+            existing = records.find((r: DownloadRecordInfo): boolean =>
+              r.work_type === 'novel' || (r.task_id ?? '').startsWith('novel-')) ?? null;
+          } else {
+            existing = await this.getDownloadRecordDB().queryByIllustAndPage(item.illust_id, item.page);
+          }
 
-        if (existing) {
-          skipCount++;
-          continue; // 跳过重复项
+          if (existing) {
+            skipCount++;
+            continue; // 跳过重复项
+          }
+          // 不存在则新增：导入的是下载历史，置为已完成（绿色对勾）；文件不在本机沙箱，不显示保存按钮
+          item.id = null;
+          if (item.work_type === 'novel') {
+            // 小说记录保留 novel- 前缀 task_id（下载管理跳转/离线阅读/导出 TXT 依赖前缀识别）
+            item.task_id = `novel-${item.illust_id}`;
+          } else {
+            item.task_id = `imported_${Date.now()}_${Math.random()}`;
+          }
+          item.status = request.agent.State.COMPLETED;
+          item.progress = 0;
+          item.filePath = '';
+          await this.getDownloadRecordDB().insert(item);
+          insertCount++;
         }
-        // 不存在则新增：导入的是下载历史，置为已完成（绿色对勾）；文件不在本机沙箱，不显示保存按钮
-        item.id = null;
-        if (item.work_type === 'novel') {
-          // 小说记录保留 novel- 前缀 task_id（下载管理跳转/离线阅读/导出 TXT 依赖前缀识别）
-          item.task_id = `novel-${item.illust_id}`;
-        } else {
-          item.task_id = `imported_${Date.now()}_${Math.random()}`;
-        }
-        item.status = request.agent.State.COMPLETED;
-        item.progress = 0;
-        item.filePath = '';
-        await this.downloadRecordDB.insert(item);
-        insertCount++;
-      }
+      });
       toastUtil.showToast({ message: `导入完成：新增 ${insertCount} 条，跳过${skipCount} 条重复` });
     } else {
       toastUtil.showToast({ message: '文件格式不正确' });
@@ -345,8 +394,8 @@ export class AppDataViewModel {
       let totalSize = 0;
       // "图片缓存" = ImageKnife 磁盘缓存 + pximg 直连缓存(imgcache，无上限增长，通常是最大头)
       const targetDirs: string[] = dir === 'ImageKnife'
-        ? [`${this.context.filesDir}/ImageKnife`, `${this.context.filesDir}/imgcache`]
-        : [`${this.context.filesDir}/${dir}`];
+        ? [`${this.getCtx().filesDir}/ImageKnife`, `${this.getCtx().filesDir}/imgcache`]
+        : [`${this.getCtx().filesDir}/${dir}`];
 
       const calculateDirSize = (currentDir: string) => {
         try {
@@ -404,8 +453,8 @@ export class AppDataViewModel {
     try {
       // "图片缓存" = ImageKnife 磁盘缓存 + pximg 直连缓存(imgcache)
       const cacheDirs: string[] = dir === 'ImageKnife'
-        ? [`${this.context.filesDir}/ImageKnife`, `${this.context.filesDir}/imgcache`]
-        : [`${this.context.filesDir}/${dir}`];
+        ? [`${this.getCtx().filesDir}/ImageKnife`, `${this.getCtx().filesDir}/imgcache`]
+        : [`${this.getCtx().filesDir}/${dir}`];
       let existed = false;
 
       for (const cacheDir of cacheDirs) {
@@ -451,7 +500,7 @@ export class AppDataViewModel {
    * 其余浏览产生的缓存全部删除。
    */
   async clearNovelCache(): Promise<void> {
-    const dir = `${this.context.filesDir}/novel_cache`;
+    const dir = `${this.getCtx().filesDir}/novel_cache`;
     try {
       if (!fs.accessSync(dir)) {
         toastUtil.showToast({ message: '目录不存在，无需清理' });
@@ -459,7 +508,7 @@ export class AppDataViewModel {
       }
 
       // 已下载小说 ID 集合（下载记录中 work_type='novel' 或 task_id 带 novel- 前缀，兼容旧数据）
-      const records = await this.downloadRecordDB.queryAllDesc();
+      const records = await this.getDownloadRecordDB().queryAllDesc();
       const downloadedIds = new Set<number>();
       records.forEach((r: DownloadRecordInfo) => {
         if (r.work_type === 'novel' || (r.task_id ?? '').startsWith('novel-')) {

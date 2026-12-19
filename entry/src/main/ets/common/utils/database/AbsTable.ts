@@ -113,6 +113,26 @@ export default abstract class AbsTable<T> implements ITable {
   }
 
   /**
+   * 在本表所属数据库连接上执行事务（work 抛错则回滚并重新抛出）
+   */
+  async runInTransaction(work: () => Promise<void>): Promise<void> {
+    const db = await this.futureDb
+    db.beginTransaction()
+    try {
+      await work()
+      db.commit()
+    } catch (e) {
+      try {
+        db.rollBack()
+      } catch (rollbackError) {
+        logger.error(`runInTransaction rollBack failed: ${JSON.stringify(rollbackError)}`)
+      }
+      logger.error(`runInTransaction failed, rolled back: ${JSON.stringify(e)}`)
+      throw e
+    }
+  }
+
+  /**
    * 插入数据
    * @param item
    */

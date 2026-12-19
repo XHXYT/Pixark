@@ -26,6 +26,11 @@ export class DownloadRecordTable extends AutoTable<DownloadRecordInfo> {
     return item.id as ValueType;
   }
 
+  /** 高频查询字段索引：按作品+分P 查重 */
+  protected getIndexColumns(): string[][] {
+    return [['illust_id', 'page']]
+  }
+
   /**
    * 根据系统任务ID查询记录
    * (用于系统回调时更新数据库)
@@ -77,6 +82,18 @@ export class DownloadRecordTable extends AutoTable<DownloadRecordInfo> {
     const record = await this.queryByTaskId(task_id);
     if (record) {
       record.status = status;
+      return this.update(record);
+    }
+    return -1;
+  }
+
+  /**
+   * 更新下载进度（节流写入入口）
+   */
+  async updateProgress(task_id: string, progress: number): Promise<number> {
+    const record = await this.queryByTaskId(task_id);
+    if (record) {
+      record.progress = progress;
       return this.update(record);
     }
     return -1;

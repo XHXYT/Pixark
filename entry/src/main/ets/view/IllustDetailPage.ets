@@ -394,6 +394,11 @@ struct IllustDetailContent {
     this.iDV.loadRelated(this.illustId);
   }
 
+  aboutToDisappear(): void {
+    // 页面销毁：使在途请求失效，避免回包写已销毁页面的 VM
+    this.iDV.dispose()
+  }
+
   /** 详情数据变化：上报给外层菜单 + 检查屏蔽状态 */
   @Monitor('iDV.detailData')
   onDetailDataChanged(): void {

@@ -38,6 +38,11 @@ export class IllustHistoryTable extends AutoTable<IllustHistoryInfo> {
     return item.id || -1
   }
 
+  /** 高频查询字段索引：按 pid 查重/更新 */
+  protected getIndexColumns(): string[][] {
+    return [['pid']]
+  }
+
   /**
    * 获取实体类类型，用于AutoTable实例化
    * @returns IllustHistoryInfo类的构造函数
