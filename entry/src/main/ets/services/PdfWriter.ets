@@ -264,9 +264,27 @@ function addLine(cursor: PageCursor, text: string, x: number, style: pdfService.
   cursor.y += lineH;
 }
 
+// 并发导出时，各次写入使用独立的临时图片路径。
+let tempImageSeq: number = 0;
+
+async function writeTempImage(bytes: ArrayBuffer, ext: string, tempFiles: string[]): Promise<string> {
+  const path: string = `${_PixState.Context.cacheDir}/pdfwriter_img_${tempImageSeq++}.${ext}`;
+  const file: fs.File = await fs.open(path, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+  try {
+    tempFiles.push(path);
+    const written: number = await fs.write(file.fd, bytes);
+    if (written !== bytes.byteLength) {
+      throw new Error('Incomplete PDF image write');
+    }
+  } finally {
+    await fs.close(file);
+  }
+  return path;
+}
+
 /** 写入等比缩放插图（字节先落临时文件再 addImageObject），返回实际占用高度 */
 async function addImage(cursor: PageCursor, bytes: ArrayBuffer, ext: string,
-  tempFiles: string[], imgSeq: number): Promise<number> {
+  tempFiles: string[]): Promise<number> {
   const size: ImagePixelSize | null = await imagePixelSize(bytes);
   if (size === null) {
     return 0;
@@ -278,19 +296,7 @@ async function addImage(cursor: PageCursor, bytes: ArrayBuffer, ext: string,
     w = MAX_IMG_H * size.width / size.height;
   }
   cursor.ensureSpace(h + 12);
-  const path = `${_PixState.Context.cacheDir}/pdfwriter_img_${imgSeq}.${ext}`;
-  const file = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
-  try {
-    fs.writeSync(file.fd, bytes);
-    fs.fsyncSync(file.fd);
-  } finally {
-    try {
-      fs.closeSync(file);
-    } catch (e) {
-      // ignore
-    }
-  }
-  tempFiles.push(path);
+  const path: string = await writeTempImage(bytes, ext, tempFiles);
   const page = cursor.page;
   if (page !== null) {
     page.addImageObject(path, (PAGE_W - w) / 2, cursor.y, w, h);
@@ -312,19 +318,7 @@ async function renderCover(cursor: PageCursor, book: PdfBookData, tempFiles: str
         h = 430;
         w = 430 * size.width / size.height;
       }
-      const path = `${_PixState.Context.cacheDir}/pdfwriter_cover.${book.coverExt}`;
-      const file = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
-      try {
-        fs.writeSync(file.fd, book.coverBytes);
-        fs.fsyncSync(file.fd);
-      } finally {
-        try {
-          fs.closeSync(file);
-        } catch (e) {
-          // ignore
-        }
-      }
-      tempFiles.push(path);
+      const path: string = await writeTempImage(book.coverBytes, book.coverExt, tempFiles);
       const page = cursor.page;
       if (page !== null) {
         page.addImageObject(path, (PAGE_W - w) / 2, y, w, h);
@@ -354,12 +348,12 @@ async function renderCover(cursor: PageCursor, book: PdfBookData, tempFiles: str
 }
 
 /** 渲染单个书稿块（文本断行分页 / 插图缩放，失败插图降级占位文本） */
-async function renderBlock(cursor: PageCursor, block: PdfBlock, tempFiles: string[], imgSeq: number): Promise<void> {
+async function renderBlock(cursor: PageCursor, block: PdfBlock, tempFiles: string[]): Promise<void> {
   if (block.pageBreakBefore && !cursor.atPageTop()) {
     cursor.newPage();
   }
   if (block.kind === 'image') {
-    const h = await addImage(cursor, block.imageBytes, block.imageExt, tempFiles, imgSeq);
+    const h = await addImage(cursor, block.imageBytes, block.imageExt, tempFiles);
     if (h === 0) {
       // 尺寸解码失败降级占位
       cursor.ensureSpace(BODY_LINE);
@@ -434,12 +428,8 @@ export async function buildNovelPdfBytes(book: PdfBookData): Promise<Uint8Array 
     const cursor = new PageCursor(doc);
     await renderCover(cursor, book, tempFiles);
     cursor.newPage();
-    let imgSeq = 0;
     for (const block of book.blocks) {
-      await renderBlock(cursor, block, tempFiles, imgSeq);
-      if (block.kind === 'image') {
-        imgSeq++;
-      }
+      await renderBlock(cursor, block, tempFiles);
     }
     if (!doc.saveDocument(outPath)) {
       logger.error('saveDocument failed');
