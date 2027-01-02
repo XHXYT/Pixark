@@ -272,12 +272,26 @@ async function writeTempImage(bytes: ArrayBuffer, ext: string, tempFiles: string
   const file: fs.File = await fs.open(path, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
   try {
     tempFiles.push(path);
-    const written: number = await fs.write(file.fd, bytes);
+    // fs.write 可能短写（只写入部分字节），循环续写剩余部分直到全部写完
+    let written: number = await fs.write(file.fd, bytes);
+    while (written > 0 && written < bytes.byteLength) {
+      const rest: ArrayBuffer = bytes.slice(written);
+      const n: number = await fs.write(file.fd, rest);
+      if (n <= 0) {
+        break;
+      }
+      written += n;
+    }
     if (written !== bytes.byteLength) {
       throw new Error('Incomplete PDF image write');
     }
   } finally {
-    await fs.close(file);
+    try {
+      await fs.close(file);
+    } catch (e) {
+      // 关闭失败不视为导出失败（字节已写完即可交给 PDF Kit 读取）
+      logger.warn(`PDF temp image close failed: ${JSON.stringify(e)}`);
+    }
   }
   return path;
 }
@@ -296,7 +310,14 @@ async function addImage(cursor: PageCursor, bytes: ArrayBuffer, ext: string,
     w = MAX_IMG_H * size.width / size.height;
   }
   cursor.ensureSpace(h + 12);
-  const path: string = await writeTempImage(bytes, ext, tempFiles);
+  let path: string = '';
+  try {
+    path = await writeTempImage(bytes, ext, tempFiles);
+  } catch (e) {
+    // 临时文件写入失败：降级占位文本，不中断整本导出
+    logger.warn(`PDF image write failed: ${JSON.stringify(e)}`);
+    return 0;
+  }
   const page = cursor.page;
   if (page !== null) {
     page.addImageObject(path, (PAGE_W - w) / 2, cursor.y, w, h);
@@ -318,9 +339,15 @@ async function renderCover(cursor: PageCursor, book: PdfBookData, tempFiles: str
         h = 430;
         w = 430 * size.width / size.height;
       }
-      const path: string = await writeTempImage(book.coverBytes, book.coverExt, tempFiles);
+      let path: string = '';
+      try {
+        path = await writeTempImage(book.coverBytes, book.coverExt, tempFiles);
+      } catch (e) {
+        // 封面写入失败：跳过封面图，不中断整本导出
+        logger.warn(`PDF cover write failed: ${JSON.stringify(e)}`);
+      }
       const page = cursor.page;
-      if (page !== null) {
+      if (path !== '' && page !== null) {
         page.addImageObject(path, (PAGE_W - w) / 2, y, w, h);
         y += h + 44;
       }
@@ -390,25 +417,56 @@ async function renderBlock(cursor: PageCursor, block: PdfBlock, tempFiles: strin
   }
 }
 
-/** 读取沙箱文件全部字节 */
-function readFileBytes(path: string): Uint8Array | null {
+/** 读取沙箱文件全部字节（异步 IO，避免同步读盘阻塞 UI 线程） */
+async function readFileBytes(path: string): Promise<Uint8Array | null> {
+  let file: fs.File | null = null;
   try {
-    const stat = fs.statSync(path);
-    const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
-    try {
-      const buf = new ArrayBuffer(stat.size);
-      fs.readSync(file.fd, buf);
-      return new Uint8Array(buf);
-    } finally {
-      try {
-        fs.closeSync(file);
-      } catch (e) {
-        // ignore
-      }
+    const stat = await fs.stat(path);
+    if (stat.size <= 0) {
+      return new Uint8Array(0);
     }
+    file = await fs.open(path, fs.OpenMode.READ_ONLY);
+    const total: number = stat.size;
+    const buf: ArrayBuffer = new ArrayBuffer(total);
+    const first: number = await fs.read(file.fd, buf);
+    if (first >= total) {
+      return new Uint8Array(buf, 0, total);
+    }
+    // 短读兜底：从当前文件偏移续读剩余部分再拼接
+    const gotFirst: number = Math.max(first, 0);
+    const parts: ArrayBuffer[] = [buf.slice(0, gotFirst)];
+    let got: number = gotFirst;
+    while (got < total) {
+      const part: ArrayBuffer = new ArrayBuffer(total - got);
+      const n: number = await fs.read(file.fd, part);
+      if (n <= 0) {
+        break;
+      }
+      parts.push(n === part.byteLength ? part : part.slice(0, n));
+      got += n;
+    }
+    if (got !== total) {
+      logger.error(`read pdf bytes incomplete: ${got}/${total}`);
+      return null;
+    }
+    const out: Uint8Array = new Uint8Array(total);
+    let off: number = 0;
+    for (const p of parts) {
+      out.set(new Uint8Array(p), off);
+      off += p.byteLength;
+    }
+    return out;
   } catch (e) {
     logger.error(`read pdf bytes failed: ${JSON.stringify(e)}`);
     return null;
+  } finally {
+    if (file !== null) {
+      try {
+        await fs.close(file);
+      } catch (e) {
+        logger.warn(`close pdf temp file failed: ${JSON.stringify(e)}`);
+      }
+    }
   }
 }
 
@@ -435,7 +493,7 @@ export async function buildNovelPdfBytes(book: PdfBookData): Promise<Uint8Array 
       logger.error('saveDocument failed');
       return null;
     }
-    return readFileBytes(outPath);
+    return await readFileBytes(outPath);
   } catch (e) {
     logger.error(`build novel pdf failed: ${JSON.stringify(e)}`);
     return null;
